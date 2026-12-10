@@ -7,6 +7,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -23,11 +24,43 @@ GAME_SHA256 = "08e5cdf0faffdfce57a24ebc67042ec84c217dc2e8d0ee09fafb32a368934ca0"
 PYTHON_SHA256 = "009d6bf7e3b2ddca3d784fa09f90fe54336d5b60f0e0f305c37f400bf83cfd3b"
 PYTHON_URL = "https://www.python.org/ftp/python/3.11.9/python-3.11.9-embed-amd64.zip"
 ARCHIVE = f"Liliths-Throne-Translator-Windows-{VERSION}.zip"
+RELEASE_MANIFEST = "vnrevival-release.json"
 
 
 def digest(path):
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def git(*args):
+    return subprocess.check_output(["git", *args], cwd=ROOT, text=True).strip()
+
+
+def clean_commit():
+    if git("status", "--porcelain", "--untracked-files=all"):
+        raise ValueError("The release build requires a clean game checkout")
+    return git("rev-parse", "HEAD")
+
+
+def release_manifest():
+    commit = clean_commit()
+    origin = git("remote", "get-url", "origin")
+    match = re.fullmatch(r"(?:https://github\.com/|git@github\.com:)Master1C8/([\w.-]+)", origin)
+    if not match:
+        raise ValueError("The release origin must be the game's repository under github.com/Master1C8")
+    repository = f"https://github.com/Master1C8/{match[1].removesuffix('.git')}"
+    remote_main = git("ls-remote", "--exit-code", repository, "refs/heads/main")
+    if remote_main != f"{commit}\trefs/heads/main":
+        raise ValueError("The release commit must match the game's published main branch")
+    return {
+        "schemaVersion": 1,
+        "gameSlug": "liliths-throne",
+        "platform": "windows",
+        "version": VERSION,
+        "repositoryUrl": repository,
+        "sourceCommit": commit,
+        "sourceTreeClean": True,
+    }
 
 
 def generate_web(web):
@@ -101,7 +134,9 @@ def main():
     parser.add_argument("--python-zip", type=Path, help="Optional verified copy of the official Python ZIP")
     parser.add_argument("--javac", default="javac")
     parser.add_argument("--jar", default="jar")
+    parser.add_argument("--release", action="store_true", help="Record the clean GitHub main commit for VN Revival")
     args = parser.parse_args()
+    manifest = release_manifest() if args.release else None
     output = ROOT / "dist"
     output.mkdir(exist_ok=True)
     target = output / ARCHIVE
@@ -119,6 +154,8 @@ def main():
         shutil.copy2(SOURCE / "Launch Liliths Throne Translator.cmd", stage)
         built = Path(temporary) / ARCHIVE
         with ZipFile(built, "w", ZIP_DEFLATED, compresslevel=9) as bundle:
+            if manifest is not None:
+                bundle.writestr(RELEASE_MANIFEST, json.dumps(manifest, indent=2) + "\n")
             for path in sorted(stage.rglob("*")):
                 if path.is_file():
                     bundle.write(path, path.relative_to(stage.parent).as_posix())
@@ -127,6 +164,10 @@ def main():
         with ZipFile(built) as bundle:
             if bundle.testzip() is not None:
                 raise ValueError("The Windows ZIP failed its integrity check")
+            if manifest is not None and (bundle.namelist().count(RELEASE_MANIFEST) != 1
+                    or json.loads(bundle.read(RELEASE_MANIFEST)) != manifest
+                    or clean_commit() != manifest["sourceCommit"]):
+                raise ValueError("The release ZIP no longer matches the recorded game commit")
         os.replace(built, target)
     print(f"{digest(target)}  {target.name}  ({target.stat().st_size:,} bytes)")
 

@@ -38,6 +38,10 @@ the bundled JavaFX, and packages the pinned Python 3.11.9 embedded runtime.
 Use `--python-zip` to reuse a verified official archive. The ZIP is in
 `dist/`. It contains neither the game nor a bundled translation corpus.
 
+For VN Revival releases, build with `--release` from a clean checkout whose
+commit matches the verified public `origin/main`. That build adds the exact
+source commit and package version to `vnrevival-release.json` at the ZIP root.
+
 ## Upstream and integration
 
 The browser runtime, panel, provider definitions, languages, and local
