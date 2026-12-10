@@ -60,6 +60,38 @@ class MirrorTests(unittest.TestCase):
         self.assertIsNone(mirror.read()["language"])
         self.assertEqual(mirror.game_status()["X-Lilith-Language"], "ru")
 
+    def test_native_actions_are_acknowledged_without_changing_language(self):
+        mirror = Mirror()
+        mirror.exchange(scene())
+        mirror.patch({"text": {NODE: "Перевод"}, "language": "ru"})
+        source_action = {"sequence": 1, "name": "original"}
+        self.assertEqual(mirror.exchange(scene() | {"action": source_action}), {})
+        mirror.exchange(scene() | {"action": source_action})
+        self.assertEqual(mirror.read()["actions"], [source_action])
+        mirror.patch({"text": {NODE: "Перевод"}, "revision": 1, "acknowledged": 1,
+                      "language": "ru", "mode": "source", "auto": False})
+        self.assertEqual(mirror.exchange(scene()), {})
+        self.assertEqual(mirror.read()["actions"], [])
+        self.assertEqual(mirror.game_status()["X-Lilith-Language"], "ru")
+        self.assertEqual(mirror.game_status()["X-Lilith-Mode"], "source")
+        self.assertEqual(mirror.game_status()["X-Lilith-Auto"], "false")
+
+    def test_embedded_settings_exchange_only_while_drawer_is_open(self):
+        mirror = Mirror()
+        with patch("server.time.monotonic", return_value=10):
+            with self.assertRaisesRegex(ValueError, "session is unavailable"):
+                mirror.embedded_event({"target": 3, "action": "click"})
+            self.assertEqual(mirror.read_embedded(), {"html": "", "notice": None})
+            self.assertTrue(mirror.read()["embedded"])
+            mirror.embedded_event({"target": 3, "action": "change", "value": "example"})
+            result = mirror.publish_embedded({"html": "<button>Example</button>"})
+            self.assertEqual(result["events"][0]["value"], "example")
+            self.assertEqual(mirror.publish_embedded({"html": "<button>Example</button>"}), {"events": []})
+            self.assertEqual(mirror.read_embedded()["html"], "<button>Example</button>")
+        with patch("server.time.monotonic", return_value=16):
+            self.assertFalse(mirror.read()["embedded"])
+            self.assertEqual(mirror.publish_embedded({"html": "Ignored"}), {"events": []})
+
     def test_expired_panel_restores_original(self):
         mirror = Mirror()
         with patch("server.time.monotonic", return_value=10):
@@ -111,6 +143,9 @@ class EndpointTests(unittest.TestCase):
                         ("/lilith/game", server.auth_token, scene()),
                         ("/lilith/state", server.game_token, None),
                         ("/lilith/patch", server.game_token, {"text": {}}),
+                        ("/lilith/embedded", server.auth_token, None),
+                        ("/lilith/embedded-event", server.auth_token, {"target": 1, "action": "click"}),
+                        ("/lilith/panel-sync", server.game_token, {"html": ""}),
                     ):
                         with self.subTest(route=route), self.assertRaises(HTTPError) as error:
                             request(route, token, payload)

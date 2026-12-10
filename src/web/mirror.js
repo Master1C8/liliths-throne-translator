@@ -12,6 +12,9 @@
   const rows = new Map();
   const runtime = window.__vnRevivalTranslator;
   const languageSelect = host?.shadowRoot.querySelector(".language");
+  const auto = host?.shadowRoot.querySelector(".auto");
+  const retry = host?.shadowRoot.querySelector(".retry");
+  let acknowledged = 0;
   let stopped = false;
   let pending = false;
   if (!bridge) {
@@ -80,11 +83,39 @@
     return result;
   }
 
+  function applyActions(actions) {
+    for (const { sequence, name } of actions) {
+      if (sequence <= acknowledged) continue;
+      switch (name) {
+        case "original": runtime.showOriginal(); break;
+        case "translated": runtime.showTranslations(); break;
+        case "translate-now":
+          if (runtime.settings().mode === "source") runtime.showTranslations();
+          void runtime.translateScreen();
+          break;
+        case "retry": retry?.click(); break;
+        case "auto-on":
+        case "auto-off":
+          if (auto) {
+            auto.checked = name === "auto-on";
+            auto.dispatchEvent(new Event("change", { bubbles: true }));
+          }
+          break;
+      }
+      acknowledged = sequence;
+    }
+  }
+
   async function tick() {
     if (pending || stopped) return;
     pending = true;
     try {
-      const { views, ready, language, revision } = await request("/lilith/state");
+      const { views, ready, language, revision, actions, embedded, close_browser: closeBrowser } = await request("/lilith/state");
+      if (closeBrowser) {
+        stopped = true;
+        window.close();
+        return;
+      }
       if (language && languageSelect && [...languageSelect.options].some(({value}) => value === language)) {
         if (languageSelect.value !== language) {
           languageSelect.value = language;
@@ -95,10 +126,19 @@
         if (language !== "en" && mode !== "translated") runtime.showTranslations();
       }
       render(views);
+      applyActions(actions || []);
+      if (embedded) await window.LilithPanelProxy.sync(request, host.shadowRoot);
       status.textContent = ready
         ? "Connected. Choose a translation language in the panel."
         : "Waiting for the game…";
-      await request("/lilith/patch", { method: "POST", body: JSON.stringify({ text: desired(), language: runtime.settings().language, revision }) });
+      const settings = runtime.settings();
+      await request("/lilith/patch", {
+        method: "POST",
+        body: JSON.stringify({
+          text: desired(), language: settings.language, revision, acknowledged,
+          mode: settings.mode, auto: settings.autoTranslate, can_retry: Boolean(retry && !retry.disabled)
+        })
+      });
     } catch (_) {
       status.textContent = stopped ? "Session ended. Open the launcher to reconnect." : "Reconnecting to the game…";
     } finally {

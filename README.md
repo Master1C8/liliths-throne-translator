@@ -9,24 +9,20 @@ Throne window. Open **Launch Liliths Throne Translator.cmd** and select the
 game’s original `LT.exe` if the launcher prompts for it. The first game
 window can take a few minutes to appear under Parallels.
 
-Choose a language from **Translation** in the upper-right corner of the
-original game window. Use **Original English** to restore the source text.
-The translator runs its browser engine in the background and applies text to
-the existing game controls. The game continues to use its own layout,
-keyboard shortcuts, events, and saves.
+Open **Translation** in the upper-right corner of the original game window.
+The menu offers language selection, auto-translation, original or translated
+text, manual translation, and retry. Showing the original keeps your target
+language selected. The game uses its own layout, shortcuts, events, and saves.
+
+Choose **Full settings…** from the same menu to open the CoC2 settings panel
+for providers, models, API keys, prompts, glossary overrides, cache, and logs.
+The settings open as a drawer inside the game. Use **Close** to dismiss it.
 
 Microsoft Edge or Google Chrome must be installed in Windows. The default
-provider is Google. To change provider or advanced settings, close the game
-and launch once from the extracted translator folder with:
-
-```cmd
-resources\python\pythonw.exe -B resources\server.py --settings
-```
-
-This opens the settings panel for that session. The selected provider,
-language, and cache are reused on the next regular launch. Closing the game
-ends the background engine. Source text is sent to the selected provider
-when translation is enabled. API keys use Windows Credential Manager.
+provider is Google. The selected provider, language, and cache are reused on
+the next launch. Closing the game ends the background engine. Source text
+is sent to the selected provider when translation is enabled. API keys use
+Windows Credential Manager.
 
 ## Build
 

@@ -1,0 +1,35 @@
+html, body { margin: 0; padding: 0; background: #241b2d; color: #f2e6f4; font: 13px/1.4 "Segoe UI", sans-serif; }
+#panel-root { min-width: 0; }
+#panel-root .panel {
+  width: 100%;
+  max-width: none;
+  max-height: none;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  overflow: visible;
+}
+#panel-root .panelBody { overflow: visible; }
+#panel-root .quickLanguage { cursor: default; }
+#panel-root .openAICompatibleParameters { display: flex; flex-wrap: wrap; }
+#panel-root .openAICompatibleParameters > label { flex: 1 0 46%; }
+#panel-root textarea { min-height: 7em; }
+[hidden] { display: none !important; }
+#question {
+  position: fixed;
+  inset: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  z-index: 100;
+  background: rgba(16, 10, 20, .78);
+}
+.ask-card { width: 82%; padding: 14px; background: #302439; border: 1px solid #766080; border-radius: 6px; }
+.ask-card p { margin: 0 0 .65em; }
+.ask-card input { width: 100%; box-sizing: border-box; }
+.ask-actions { margin-top: .8em; text-align: right; }
+.ask-actions button { margin-left: .4em; }

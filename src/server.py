@@ -35,6 +35,10 @@ KINDS = frozenset({"story", "ui", "control", "tooltip"})
 IDENTIFIER = re.compile(r"[a-z-]{1,16}-[a-f0-9-]{36}:[1-9][0-9]{0,9}")
 HERE = Path(__file__).resolve().parent
 LANGUAGE_CODE = re.compile(r"[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})?")
+PLAYER_ACTIONS = frozenset({
+    "original", "translated", "translate-now", "retry", "auto-on", "auto-off",
+})
+
 
 
 
@@ -94,13 +98,37 @@ class Mirror:
         self.language = "en"
         self.requested_language: str | None = None
         self.revision = 0
+        self.mode = "translated"
+        self.auto = True
+        self.can_retry = False
+        self.actions: list[dict] = []
+        self.last_action = 0
+        self.browser_closing = False
+        self.embedded_until = 0.0
+        self.embedded_html = ""
+        self.embedded_notice: dict | None = None
+        self.embedded_events: list[dict] = []
 
     def exchange(self, payload: dict) -> dict:
         views, ids = parse_views(payload)
         language = payload.get("language")
         if language is not None and (not isinstance(language, str) or not LANGUAGE_CODE.fullmatch(language)):
             raise ValueError("Invalid target language")
+        action = payload.get("action")
+        if action is not None and (not isinstance(action, dict) or type(action.get("sequence")) is not int
+                or not 1 <= action["sequence"] <= 2147483647
+                or not isinstance(action.get("name"), str) or action["name"] not in PLAYER_ACTIONS):
+            raise ValueError("Invalid player action")
         with self.lock:
+            if action is not None and action["sequence"] > self.last_action:
+                name = action["name"]
+                if len(self.actions) >= 32:
+                    raise ValueError("Too many pending player actions")
+                self.actions.append({"sequence": action["sequence"], "name": name})
+                if name in ("original", "translated"):
+                    self.revision += 1
+                    self.desired.clear()
+                self.last_action = action["sequence"]
             if language is not None and language != (self.requested_language or self.language):
                 self.requested_language = language
                 self.revision += 1
@@ -118,6 +146,9 @@ class Mirror:
             return {
                 "X-Lilith-Language": self.requested_language or self.language,
                 "X-Lilith-Connected": str(time.monotonic() - self.panel_seen <= PANEL_LEASE).lower(),
+                "X-Lilith-Mode": self.mode,
+                "X-Lilith-Auto": str(self.auto).lower(),
+                "X-Lilith-Retry": str(self.can_retry).lower(),
             }
 
     def read(self) -> dict:
@@ -128,6 +159,9 @@ class Mirror:
                 "ready": live and bool(self.views),
                 "language": self.requested_language,
                 "revision": self.revision,
+                "actions": list(self.actions),
+                "close_browser": self.browser_closing,
+                "embedded": time.monotonic() <= self.embedded_until,
             }
 
     def patch(self, payload: dict) -> None:
@@ -138,6 +172,13 @@ class Mirror:
             raise ValueError("Invalid translation value")
         revision = payload.get("revision", 0)
         language = payload.get("language")
+        acknowledged = payload.get("acknowledged", 0)
+        mode = payload.get("mode", "translated")
+        auto = payload.get("auto", True)
+        can_retry = payload.get("can_retry", False)
+        if (type(acknowledged) is not int or acknowledged < 0 or mode not in ("source", "translated")
+                or type(auto) is not bool or type(can_retry) is not bool):
+            raise ValueError("Invalid player settings")
         if type(revision) is not int or (language is not None and (
                 not isinstance(language, str) or not LANGUAGE_CODE.fullmatch(language))):
             raise ValueError("Invalid panel settings")
@@ -145,10 +186,66 @@ class Mirror:
             self.panel_seen = time.monotonic()
             if revision != self.revision or (self.requested_language is not None and language != self.requested_language):
                 return
+            if acknowledged > self.last_action:
+                raise ValueError("Invalid action receipt")
             if language is not None:
                 self.language = language
                 self.requested_language = None
-            self.desired = {key: value for key, value in text.items() if key in self.ids}
+            self.actions = [action for action in self.actions if action["sequence"] > acknowledged]
+            self.mode, self.auto, self.can_retry = mode, auto, can_retry
+            self.desired = {key: value for key, value in text.items() if key in self.ids} if mode == "translated" else {}
+
+    def read_embedded(self) -> dict:
+        with self.lock:
+            if time.monotonic() > self.embedded_until:
+                self.embedded_events.clear()
+                self.embedded_notice = None
+            self.embedded_until = time.monotonic() + PANEL_LEASE
+            notice, self.embedded_notice = self.embedded_notice, None
+            return {"html": self.embedded_html, "notice": notice}
+
+    def embedded_event(self, payload: dict) -> None:
+        target = payload.get("target")
+        action = payload.get("action")
+        value = payload.get("value", "")
+        checked = payload.get("checked", False)
+        confirm = payload.get("confirm")
+        prompt = payload.get("prompt")
+        if (type(target) is not int or not 0 <= target < 200
+                or action not in ("click", "change", "focus")
+                or not isinstance(value, str) or len(value) > 65536
+                or type(checked) is not bool
+                or (confirm is not None and type(confirm) is not bool)
+                or (prompt is not None and (not isinstance(prompt, str) or len(prompt) > 1024))):
+            raise ValueError("Invalid settings interaction")
+        with self.lock:
+            if time.monotonic() > self.embedded_until or len(self.embedded_events) >= 32:
+                raise ValueError("The embedded settings session is unavailable")
+            self.embedded_events.append({
+                "target": target, "action": action, "value": value, "checked": checked,
+                "confirm": confirm, "prompt": prompt,
+            })
+
+    def publish_embedded(self, payload: dict) -> dict:
+        html, notice = payload.get("html"), payload.get("notice")
+        if (not isinstance(html, str) or len(html) > 450000
+                or (notice is not None and (not isinstance(notice, dict)
+                    or notice.get("kind") not in ("confirm", "prompt", "clipboard")
+                    or not isinstance(notice.get("text"), str) or len(notice["text"]) > 2 * 1024 * 1024))):
+            raise ValueError("Invalid settings snapshot")
+        with self.lock:
+            if time.monotonic() > self.embedded_until:
+                self.embedded_events.clear()
+                return {"events": []}
+            self.embedded_html = html
+            if notice is not None:
+                self.embedded_notice = notice
+            events, self.embedded_events = self.embedded_events, []
+            return {"events": events}
+
+    def request_browser_close(self) -> None:
+        with self.lock:
+            self.browser_closing = True
 
 
 class TranslationService(LocalServiceBridge):
@@ -162,7 +259,10 @@ class PanelHandler(LocalServiceRequestHandler):
     assets = {
         "/": ("index.html", "text/html; charset=utf-8"),
         "/engine": ("index.html", "text/html; charset=utf-8"),
-        "/settings": ("index.html", "text/html; charset=utf-8"),
+        "/embedded": ("embedded.html", "text/html; charset=utf-8"),
+        "/embedded.css": ("embedded.css", "text/css; charset=utf-8"),
+        "/embedded.js": ("embedded.js", "text/javascript; charset=utf-8"),
+        "/panel-proxy.js": ("panel-proxy.js", "text/javascript; charset=utf-8"),
         "/bootstrap.js": ("bootstrap.js", "text/javascript; charset=utf-8"),
         "/mirror.js": ("mirror.js", "text/javascript; charset=utf-8"),
         "/panel.css": ("panel.css", "text/css; charset=utf-8"),
@@ -219,7 +319,8 @@ class PanelHandler(LocalServiceRequestHandler):
 
     def _read_mirror(self):
         length = self.headers.get("Content-Length", "")
-        if not re.fullmatch(r"[0-9]{1,7}", length) or not 0 < int(length) <= MAX_BODY:
+        limit = 4 * 1024 * 1024 if self.path == "/lilith/panel-sync" else MAX_BODY
+        if not re.fullmatch(r"[0-9]{1,7}", length) or not 0 < int(length) <= limit:
             raise ValueError("Invalid message size")
         payload = json.loads(self.rfile.read(int(length)))
         if not isinstance(payload, dict):
@@ -237,10 +338,14 @@ class PanelHandler(LocalServiceRequestHandler):
             name, content_type = self.assets[self.path]
             self._respond(200, (self.server.web_root / name).read_bytes(), content_type)
             return
-        if self.path == "/lilith/state":
+        if self.path in ("/lilith/state", "/lilith/embedded"):
             try:
-                self._require_auth()
-                self._json(200, self.server.mirror.read())
+                if self.path == "/lilith/embedded":
+                    self._check_token(self.server.game_token)
+                    self._json(200, self.server.mirror.read_embedded())
+                else:
+                    self._require_auth()
+                    self._json(200, self.server.mirror.read())
             except BridgeError as error:
                 self._json(error.status, {"error": error.code})
             return
@@ -250,7 +355,7 @@ class PanelHandler(LocalServiceRequestHandler):
         if not self._same_origin():
             self._json(403, {"error": "invalid_origin"})
             return
-        if self.path not in ("/lilith/game", "/lilith/patch"):
+        if self.path not in ("/lilith/game", "/lilith/patch", "/lilith/embedded-event", "/lilith/panel-sync"):
             super().do_POST()
             return
         try:
@@ -258,6 +363,13 @@ class PanelHandler(LocalServiceRequestHandler):
                 self._check_token(self.server.game_token)
                 translations = self.server.mirror.exchange(self._read_mirror())
                 self._json(200, translations, self.server.mirror.game_status())
+            elif self.path == "/lilith/embedded-event":
+                self._check_token(self.server.game_token)
+                self.server.mirror.embedded_event(self._read_mirror())
+                self._json(200, {"ok": True})
+            elif self.path == "/lilith/panel-sync":
+                self._require_auth()
+                self._json(200, self.server.mirror.publish_embedded(self._read_mirror()))
             else:
                 self._require_auth()
                 self.server.mirror.patch(self._read_mirror())
@@ -325,7 +437,7 @@ def validate_game(game):
     return java
 
 
-def start_browser(url, profile, show_settings):
+def start_browser(url, profile):
     candidates = (
         ("ProgramFiles(x86)", "Microsoft/Edge/Application/msedge.exe"),
         ("ProgramFiles", "Microsoft/Edge/Application/msedge.exe"),
@@ -339,16 +451,25 @@ def start_browser(url, profile, show_settings):
         browser = Path(root) / relative if root else None
         if browser and browser.is_file():
             command = [str(browser), f"--user-data-dir={profile}", "--no-first-run",
-                       "--disable-background-mode", "--disable-sync"]
-            if show_settings:
-                command.append(f"--app={url}")
-            else:
-                command.extend(("--headless=new", "--disable-gpu", "--window-size=1450,5000", url))
+                       "--disable-background-mode", "--disable-sync", "--disable-background-timer-throttling",
+                       "--disable-renderer-backgrounding"]
+            command.extend(("--headless=new", "--disable-gpu", "--window-size=1450,5000", url))
             return subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     raise ValueError("Microsoft Edge or Google Chrome is required for the translator engine.")
 
 
-def launch(game, java, server, data, show_settings=False):
+def stop_browser(browser, mirror):
+    if browser.poll() is not None:
+        return
+    mirror.request_browser_close()
+    try:
+        browser.wait(timeout=3)
+    except subprocess.TimeoutExpired:
+        browser.terminate()
+        browser.wait(timeout=5)
+
+
+def launch(game, java, server, data):
     already_open = powershell(r"""
         $path = $env:LILITH_ARG_0
         $root = [IO.Path]::GetDirectoryName($path)
@@ -363,9 +484,7 @@ def launch(game, java, server, data, show_settings=False):
     env = os.environ.copy()
     env["LILITH_BRIDGE_TOKEN"] = server.game_token
     classpath = os.pathsep.join((str(HERE / "lilith-bridge.jar"), str(game)))
-    page = "settings" if show_settings else "engine"
-    browser = start_browser(f"{ORIGIN}/{page}#{server.auth_token}",
-                            data / "engine-profile", show_settings)
+    browser = start_browser(f"{ORIGIN}/engine#{server.auth_token}", data / "engine-profile")
     try:
         process = subprocess.Popen(
             [str(java), "-Dbuild.type=exe64", "-Dprism.order=sw", "-XX:TieredStopAtLevel=1",
@@ -377,15 +496,12 @@ def launch(game, java, server, data, show_settings=False):
             raise ValueError(f"Lilith’s Throne exited with Windows status {result}.")
         return result
     finally:
-        if browser.poll() is None:
-            browser.terminate()
-            browser.wait(timeout=10)
+        stop_browser(browser, server.mirror)
 
 
 def main():
     parser = argparse.ArgumentParser(description="Lilith's Throne Translator")
     parser.add_argument("game", nargs="?", help="Path to the original v0.4.11.9 LT.exe")
-    parser.add_argument("--settings", action="store_true", help="Open the optional advanced settings window")
     args = parser.parse_args()
     if sys.platform != "win32":
         raise ValueError("Run this launcher in Windows.")
@@ -403,7 +519,7 @@ def main():
         worker.start()
         try:
             (data / "game-path.txt").write_text(str(game), encoding="utf-8")
-            return launch(game, java, server, data, args.settings)
+            return launch(game, java, server, data)
         finally:
             server.shutdown()
             worker.join()

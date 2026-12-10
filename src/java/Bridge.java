@@ -16,6 +16,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -31,17 +32,24 @@ final class Bridge implements AutoCloseable {
     private final Map<WebEngine, String> engines = new IdentityHashMap<>();
     private final Thread worker;
     private final AtomicReference<String> requestedLanguage = new AtomicReference<>();
-    private final NativeMenu menu = new NativeMenu(requestedLanguage::set);
+    private final ArrayBlockingQueue<String> actions = new ArrayBlockingQueue<>(32);
+    private final NativeMenu menu;
+    private int actionSequence;
+    private String pendingAction;
     private volatile boolean running = true;
     private volatile String desired = "{}";
     private volatile String language = "en";
     private volatile boolean connected;
+    private volatile boolean automatic = true;
+    private volatile boolean showingOriginal;
+    private volatile boolean canRetry;
 
     Bridge(String token) {
         if (token == null || !token.matches("[a-f0-9]{64}")) {
             throw new IllegalArgumentException("Launch the game through Lilith's Throne Translator.");
         }
         this.token = token;
+        this.menu = new NativeMenu(requestedLanguage::set, actions::offer, token);
         this.worker = new Thread(this::loop, "Lilith translator bridge");
         this.worker.setDaemon(true);
     }
@@ -60,11 +68,19 @@ final class Bridge implements AutoCloseable {
         while (running) {
             try {
                 String command = requestedLanguage.get();
-                String data = snapshot.get();
-                if (command != null) {
-                    data = data.substring(0, data.length() - 1) + ",\"language\":\"" + command + "\"}";
+                if (pendingAction == null) {
+                    pendingAction = actions.poll();
+                    if (pendingAction != null) actionSequence++;
                 }
-                desired = exchange(data);
+                String data = snapshot.get();
+                StringBuilder request = new StringBuilder(data.substring(0, data.length() - 1));
+                if (command != null) request.append(",\"language\":\"").append(command).append("\"");
+                if (pendingAction != null) {
+                    request.append(",\"action\":{\"name\":\"").append(pendingAction)
+                        .append("\",\"sequence\":").append(actionSequence).append('}');
+                }
+                desired = exchange(request.append('}').toString());
+                pendingAction = null;
                 if (command != null) requestedLanguage.compareAndSet(command, null);
             } catch (IOException error) {
                 desired = "{}";
@@ -95,7 +111,7 @@ final class Bridge implements AutoCloseable {
     private void updateViews() {
         MainController controller = Main.mainController;
         if (controller == null) return;
-        if (Main.primaryStage != null) menu.update(Main.primaryStage.getScene(), language, connected);
+        if (Main.primaryStage != null) menu.update(Main.primaryStage.getScene(), language, connected, automatic, showingOriginal, canRetry);
         StringBuilder payload = new StringBuilder("{\"views\":[");
         appendView(payload, controller.getWebEngine(), "main", true);
         appendView(payload, controller.getWebEngineAttributes(), "attributes", true);
@@ -147,6 +163,9 @@ final class Bridge implements AutoCloseable {
                 String selected = connection.getHeaderField("X-Lilith-Language");
                 language = selected == null ? "en" : selected;
                 connected = "true".equals(connection.getHeaderField("X-Lilith-Connected"));
+                automatic = "true".equals(connection.getHeaderField("X-Lilith-Auto"));
+                showingOriginal = "source".equals(connection.getHeaderField("X-Lilith-Mode"));
+                canRetry = "true".equals(connection.getHeaderField("X-Lilith-Retry"));
                 return incoming;
             }
         } finally {

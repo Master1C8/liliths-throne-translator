@@ -1,7 +1,7 @@
 (function () {
   "use strict";
   const token = location.hash.slice(1);
-  if (location.pathname === "/engine" || location.pathname === "/settings") {
+  if (location.pathname === "/engine") {
     document.documentElement.dataset.mode = location.pathname.slice(1);
   }
   if (/^[a-f0-9]{64}$/.test(token)) {

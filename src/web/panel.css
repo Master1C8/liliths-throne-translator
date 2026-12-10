@@ -44,5 +44,3 @@ h1 { margin: 0; font-size: 1.4rem; }
 [data-mode="engine"] header, [data-mode="engine"] #panel-slot { display: none; }
 [data-mode="engine"] body { display: block; }
 [data-mode="engine"] #mirror { font-size: 11px; padding: 0; }
-[data-mode="settings"] #mirror { position: absolute; inset: 0; opacity: 0; pointer-events: none; }
-[data-mode="settings"] #panel-slot { z-index: 1; }

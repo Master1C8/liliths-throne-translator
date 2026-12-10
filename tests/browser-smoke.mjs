@@ -29,13 +29,23 @@ async function until(description, test) {
   throw new Error(`${description} did not finish: ${String(last)}`);
 }
 
-async function game(parts, kind = "story", language) {
+async function game(parts, kind = "story", language, action) {
   const response = await fetch(SMOKE_URL + "/lilith/game", {
     method: "POST",
     headers: { "X-VNRevival-Token": SMOKE_GAME_TOKEN, "Content-Type": "application/json" },
-    body: JSON.stringify({ language, views: [{ role: "main", groups: [
+    body: JSON.stringify({ language, action, views: [{ role: "main", groups: [
       { id: prefix + "1", kind, parts }
     ] }] })
+  });
+  assert.equal(response.status, 200);
+  return response.json();
+}
+
+async function embedded(path, body) {
+  const response = await fetch(SMOKE_URL + path, {
+    method: body ? "POST" : "GET",
+    headers: { "X-VNRevival-Token": SMOKE_GAME_TOKEN, "Content-Type": "application/json" },
+    body: body && JSON.stringify(body)
   });
   assert.equal(response.status, 200);
   return response.json();
@@ -125,11 +135,13 @@ try {
     throw error;
   }
   assert.equal(providerRequests, 1);
-  await game(part, "story", "en");
+  await game(part, "story", undefined, { sequence: 1, name: "original" });
   await until("Original mode clears the translated game value", async () => {
-    return Object.keys(await game(part)).length === 0;
+    return Object.keys(await game(part)).length === 0 && await evaluate(
+      'window.__vnRevivalTranslator.settings().language === "ru" && window.__vnRevivalTranslator.settings().mode === "source"'
+    );
   });
-  await game(part, "story", "ru");
+  await game(part, "story", undefined, { sequence: 2, name: "translated" });
   await until("Cached translation returned", async () => {
     const reply = await game(part);
     return reply[prefix + "2"] === translated;
@@ -149,6 +161,17 @@ try {
         && cards[0].querySelector("span").textContent === ${JSON.stringify(translated)};
     })()`);
   });
+  await game(choices, "control", undefined, { sequence: 3, name: "auto-off" });
+  await until("Auto-translation was disabled", () => evaluate("!window.__vnRevivalTranslator.settings().autoTranslate"));
+  const manualLabel = prefix + "6";
+  const manualChoices = [[shortcut, "Shift + 1", "shortcut"], [manualLabel, "Manual action fixture"]];
+  await game(manualChoices, "control");
+  await until("New untranslated label mirrored", () => evaluate('document.querySelector("#mirror").textContent.includes("Manual action fixture")'));
+  assert.equal((await game(manualChoices, "control"))[manualLabel], undefined);
+  await game(manualChoices, "control", undefined, { sequence: 4, name: "translate-now" });
+  await until("Manual translation reached game while auto is disabled", async () => {
+    return (await game(manualChoices, "control"))[manualLabel] === translated;
+  });
   await evaluate("delete document.documentElement.dataset.mode");
   for (const width of [1200, 550, 320]) {
     await protocol.call("Emulation.setDeviceMetricsOverride", {
@@ -164,7 +187,33 @@ try {
         && document.documentElement.scrollWidth <= innerWidth;
     })()`), true, `Panel and choice fit at ${width}px`);
   }
-  console.log("Chromium smoke passed: native language command, mocked translation, original mode, cached replay, stale node rejection, protected shortcuts, responsive layout");
+  const markup = await until("Same-window settings controls published by the engine", async () => {
+    const state = await embedded("/lilith/embedded");
+    return state.html.includes("Translation service") && state.html;
+  });
+  assert.match(markup, /class="provider"[^>]+data-lilith-control="/);
+  assert.match(markup, /class="openAICompatibleModel"[^>]+data-lilith-control="/);
+  await evaluate(`document.getElementById("vnrevival-translator-liliths-throne").shadowRoot
+    .querySelector('input[type="password"]').value = "synthetic-key-that-must-stay-local"`);
+  await sleep(650);
+  const redacted = await embedded("/lilith/embedded");
+  assert.match(redacted.html, /type="password"/);
+  assert.ok(!redacted.html.includes("synthetic-key-that-must-stay-local"));
+  await evaluate(`document.getElementById("vnrevival-translator-liliths-throne").shadowRoot
+    .querySelector('input[type="password"]').value = ""`);
+  const checkbox = markup.match(/class="auto"[^>]+data-lilith-control="(\d+)"/);
+  assert.ok(checkbox);
+  await embedded("/lilith/embedded-event", { target: Number(checkbox[1]), action: "change", checked: true });
+  await until("Embedded control updates actual engine settings", () => evaluate("window.__vnRevivalTranslator.settings().autoTranslate"));
+  const deleteButton = markup.match(/class="danger cacheDelete"[^>]+data-lilith-control="(\d+)"/);
+  assert.ok(deleteButton);
+  await embedded("/lilith/embedded-event", { target: Number(deleteButton[1]), action: "click" });
+  const prompt = await until("Destructive settings action requests confirmation", async () => {
+    const state = await embedded("/lilith/embedded");
+    return state.notice?.kind === "confirm" && state.notice;
+  });
+  await embedded("/lilith/embedded-event", { ...prompt.event, confirm: false });
+  console.log("Chromium smoke passed: native language and auto controls, mocked manual translation, original mode, cached replay, stale node rejection, protected shortcuts, responsive layout, embedded settings and confirmation");
 } finally {
   protocol?.close();
   browser.kill();
