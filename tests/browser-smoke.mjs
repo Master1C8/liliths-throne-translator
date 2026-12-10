@@ -29,12 +29,12 @@ async function until(description, test) {
   throw new Error(`${description} did not finish: ${String(last)}`);
 }
 
-async function game(parts) {
+async function game(parts, kind = "story") {
   const response = await fetch(SMOKE_URL + "/lilith/game", {
     method: "POST",
     headers: { "X-VNRevival-Token": SMOKE_GAME_TOKEN, "Content-Type": "application/json" },
     body: JSON.stringify({ views: [{ role: "main", groups: [
-      { id: prefix + "1", kind: "story", parts }
+      { id: prefix + "1", kind, parts }
     ] }] })
   });
   assert.equal(response.status, 200);
@@ -142,7 +142,33 @@ try {
   assert.equal(providerRequests, 1);
   const next = [[prefix + "3", "A different scene."]];
   assert.deepEqual(await game(next), {});
-  console.log("Chromium smoke passed: capture, mocked translation, original mode, cached replay, stale node rejection");
+  const shortcut = prefix + "4";
+  const label = prefix + "5";
+  const choices = [[shortcut, "Shift + 1", "shortcut"], [label, "New game"]];
+  await until("One grouped choice with original shortcut", async () => {
+    const patch = await game(choices, "control");
+    assert.equal(patch[shortcut], undefined);
+    return patch[label] === translated && await evaluate(`(() => {
+      const cards = document.querySelectorAll('#mirror [data-kind="control"]');
+      return cards.length === 1 && cards[0].querySelector("kbd").textContent === "Shift + 1"
+        && cards[0].querySelector("span").textContent === ${JSON.stringify(translated)};
+    })()`);
+  });
+  for (const width of [1200, 550, 320]) {
+    await protocol.call("Emulation.setDeviceMetricsOverride", {
+      width, height: 720, deviceScaleFactor: 1, mobile: false
+    });
+    assert.equal(await evaluate(`(() => {
+      const host = document.querySelector("#panel-slot > div");
+      const panel = host.shadowRoot.querySelector(".panel").getBoundingClientRect();
+      const card = document.querySelector('[data-kind="control"]').getBoundingClientRect();
+      const shortcut = document.querySelector("kbd").getBoundingClientRect();
+      return panel.left >= 0 && panel.right <= innerWidth && card.right <= innerWidth
+        && shortcut.top < card.bottom && shortcut.bottom > card.top
+        && document.documentElement.scrollWidth <= innerWidth;
+    })()`), true, `Panel and choice fit at ${width}px`);
+  }
+  console.log("Chromium smoke passed: capture, mocked translation, original mode, cached replay, stale node rejection, protected shortcuts, responsive layout");
 } finally {
   protocol?.close();
   browser.kill();

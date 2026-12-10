@@ -31,6 +31,10 @@ public final class JavaFxProbe extends Application {
         engine.getLoadWorker().stateProperty().addListener((observable, previous, state) -> {
             if (state != Worker.State.SUCCEEDED) return;
             try {
+                engine.executeScript(
+                    "window.choice=document.getElementById('choice'); window.clicked=0;"
+                    + "window.choice.onclick=function(){window.clicked++;};"
+                );
                 JSObject install = (JSObject) engine.executeScript(script);
                 JSObject bridge = (JSObject) install.call("call", null, "main-11111111-1111-1111-1111-111111111111", "main");
                 String snapshot = (String) bridge.call("sync", "{}", true);
@@ -52,6 +56,21 @@ public final class JavaFxProbe extends Application {
                 if (!"A new screen.".equals(engine.executeScript("document.querySelector('p').textContent"))) {
                     throw new AssertionError("Stale translation replaced newly rendered text");
                 }
+                Object controlPreserved = engine.executeScript(
+                    "(function(){var bridge=window.__vnLilithTextBridge;"
+                    + "var controls=JSON.parse(bridge.sync('{}',true)).groups.filter(function(g){return g.kind==='control';});"
+                    + "if(controls.length!==1 || controls[0].parts.length!==2)return false;"
+                    + "var key=controls[0].parts[0],label=controls[0].parts[1],patch={};"
+                    + "if(key[1]!=='Shift + 1' || key[2]!=='shortcut' || label[1]!=='Button label')return false;"
+                    + "patch[key[0]]='Invalid translated shortcut';patch[label[0]]='Translated button';"
+                    + "bridge.sync(JSON.stringify(patch),true);window.choice.click();"
+                    + "return window.choice===document.getElementById('choice') && window.clicked===1"
+                    + " && window.choice.querySelector('.hotkey-icon').textContent==='Shift + 1'"
+                    + " && window.choice.querySelector('.response-text').textContent==='Translated button';})()"
+                );
+                if (!Boolean.TRUE.equals(controlPreserved)) {
+                    throw new AssertionError("Response label, shortcut, or original click handler changed unexpectedly");
+                }
                 System.out.println("JavaFX game DOM checks passed");
             } catch (Throwable error) {
                 error.printStackTrace(System.err);
@@ -60,6 +79,6 @@ public final class JavaFxProbe extends Application {
                 Platform.exit();
             }
         });
-        engine.loadContent("<html><body><p>Open the door.</p><div class='saveLoadButton'>Private source</div></body></html>");
+        engine.loadContent("<html><body><p>Open the door.</p><div class='saveLoadButton'>Private source</div><div id='choice' class='response-box'><span class='hotkey-icon'>Shift + 1</span><span class='response-text'>Button label</span></div></body></html>");
     }
 }

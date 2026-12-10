@@ -3,6 +3,12 @@
   const bridge = window.__vnRevivalLocalBridge;
   const status = document.getElementById("bridge-status");
   const mirror = document.getElementById("mirror");
+  const host = document.getElementById("vnrevival-translator-liliths-throne");
+  if (host) {
+    document.getElementById("panel-slot").appendChild(host);
+    host.shadowRoot.querySelector(".panel").style.maxWidth = "100%";
+    host.shadowRoot.querySelector(".bar").style.cursor = "default";
+  }
   const rows = new Map();
   let stopped = false;
   let pending = false;
@@ -34,12 +40,14 @@
           const element = document.createElement("div");
           element.dataset.lilithRow = "";
           element.dataset.kind = group.kind;
-          const nodes = group.parts.map(([id, source]) => {
-            const wrapper = document.createElement("span");
+          const nodes = group.parts.map(([id, source, kind]) => {
+            const shortcut = kind === "shortcut";
+            const wrapper = document.createElement(shortcut ? "kbd" : "span");
+            if (shortcut) wrapper.dataset.translationPrivate = "";
             const node = document.createTextNode(source);
             wrapper.appendChild(node);
             element.appendChild(wrapper);
-            return { id, source, node };
+            return { id, source, node, shortcut };
           });
           if (row) {
             if (cursor === row.element) cursor = row.element.nextSibling;
@@ -63,8 +71,8 @@
   function desired() {
     const result = {};
     for (const { nodes } of rows.values()) {
-      for (const { id, source, node } of nodes) {
-        if (node.nodeValue !== source) result[id] = node.nodeValue;
+      for (const { id, source, node, shortcut } of nodes) {
+        if (!shortcut && node.nodeValue !== source) result[id] = node.nodeValue;
       }
     }
     return result;

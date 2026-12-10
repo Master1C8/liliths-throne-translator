@@ -43,6 +43,7 @@ def parse_views(payload: dict) -> tuple[list, set[str]]:
     roles = set()
     node_ids = set()
     group_ids = set()
+    translatable_ids = set()
     for view in views:
         if not isinstance(view, dict):
             raise ValueError("Invalid game view")
@@ -67,14 +68,17 @@ def parse_views(payload: dict) -> tuple[list, set[str]]:
             if part_count > 1200:
                 raise ValueError("Too many text parts")
             for part in parts:
-                if not isinstance(part, list) or len(part) != 2:
+                if (not isinstance(part, list) or len(part) not in (2, 3)
+                        or (len(part) == 3 and part[2] != "shortcut")):
                     raise ValueError("Invalid text part")
-                node, source = part
+                node, source = part[:2]
                 if (not isinstance(node, str) or not IDENTIFIER.fullmatch(node) or not node.startswith(role + "-")
                         or node in node_ids or not isinstance(source, str) or len(source) > 6000):
                     raise ValueError("Invalid text part")
                 node_ids.add(node)
-    return views, node_ids
+                if len(part) == 2:
+                    translatable_ids.add(node)
+    return views, translatable_ids
 
 
 class Mirror:

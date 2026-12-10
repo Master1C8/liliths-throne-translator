@@ -32,6 +32,18 @@ class MirrorTests(unittest.TestCase):
         mirror.patch({"text": {NODE: "Stale response"}})
         self.assertEqual(mirror.exchange(next_scene), {})
 
+    def test_shortcut_is_visible_but_cannot_receive_a_patch(self):
+        mirror = Mirror()
+        shortcut = PREFIX + "3"
+        payload = scene()
+        group = payload["views"][0]["groups"][0]
+        group["kind"] = "control"
+        group["parts"].insert(0, [shortcut, "Shift + 1", "shortcut"])
+        mirror.exchange(payload)
+        self.assertEqual(mirror.read()["views"], payload["views"])
+        mirror.patch({"text": {shortcut: "Сдвиг + 1", NODE: "Откройте дверь."}})
+        self.assertEqual(mirror.exchange(payload), {NODE: "Откройте дверь."})
+
     def test_expired_panel_restores_original(self):
         mirror = Mirror()
         with patch("server.time.monotonic", return_value=10):

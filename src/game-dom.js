@@ -11,10 +11,9 @@
     ".saveLoadButton", ".deleteSaveButton", "[id^='saveSlot']", "[id^='loadSlot']",
     "[id^='playerName']", ".player-name", ".character-name"
   ].join(",");
-  var controlSelector = [
-    "button", "a", "[role='button']", ".response-box", ".response-text", ".response-tab",
-    ".response-switcher", ".normal-button", ".title-button", ".square-button", ".button"
-  ].join(",");
+  var responseSelector = ".response-box,.response-tab,.response-switcher";
+  var controlSelector = "button,a,[role='button'],.normal-button,.title-button,.square-button,.button";
+  var shortcutSelector = ".hotkey-icon,.response-switcher,kbd";
   var blockSelector = [
     "p", "li", "td", "th", "h1", "h2", "h3", "h4", "blockquote",
     ".description", ".speech", ".content-title", ".response-container"
@@ -69,7 +68,7 @@
         var record = sourceRecord(node);
         if (record.source.length > 6000 || characters + record.source.length > 60000) break;
         characters += record.source.length;
-        var control = closest(parent, controlSelector);
+        var control = closest(parent, responseSelector) || closest(parent, controlSelector);
         var container = control || closest(parent, blockSelector) || parent;
         var groupId = groupIds.get(container);
         if (!groupId) {
@@ -81,9 +80,12 @@
           groups[groupId] = { id: groupId, kind: kind, parts: [] };
           ordered.push(groups[groupId]);
         }
-        groups[groupId].parts.push([record.id, record.source]);
-        live.push(record);
-        liveIds[record.id] = true;
+        var shortcut = closest(parent, shortcutSelector);
+        groups[groupId].parts.push(shortcut ? [record.id, record.source, "shortcut"] : [record.id, record.source]);
+        if (!shortcut) {
+          live.push(record);
+          liveIds[record.id] = true;
+        }
       }
     }
 
