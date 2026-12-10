@@ -42,6 +42,9 @@ For VN Revival releases, build with `--release` from a clean checkout whose
 commit matches the verified public `origin/main`. That build adds the exact
 source commit and package version to `vnrevival-release.json` at the ZIP root.
 
+For archived releases, see [Archive and recovery](docs/ARCHIVAL.md) for exact
+downloads, checksums, and a clean rebuild procedure.
+
 ## Upstream and integration
 
 The browser runtime, panel, provider definitions, languages, and local

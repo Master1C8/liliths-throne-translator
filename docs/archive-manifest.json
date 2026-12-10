@@ -1,0 +1,52 @@
+{
+  "schemaVersion": 1,
+  "project": "liliths-throne-translator",
+  "repository": "https://github.com/Master1C8/liliths-throne-translator",
+  "releaseTag": "v0.3.4",
+  "buildCommit": "6064fc6d370d5f95909910db639977fc2102f895",
+  "recoveryVerifiedDate": "2026-12-11",
+  "releaseAssets": [
+    {
+      "name": "Liliths-Throne-Translator-Windows-0.3.4.zip",
+      "role": "accepted Windows installer",
+      "sizeBytes": 11322316,
+      "sha256": "bff678a2d16997648139f8a1d9a1ef3378fcb01f1f446c1f644340cf4a83e226",
+      "vnRevivalFileId": "139"
+    },
+    {
+      "name": "Liliths-Throne-Native-Gallery-2026-12-11.zip",
+      "role": "final original screenshots and their review index",
+      "sizeBytes": 83559711,
+      "sha256": "84211ceb87a8c030b2fab1829be08199ee3d00eb9b48750f982c8fa74f11e6af",
+      "images": 155,
+      "locales": 31,
+      "completeVisualReview": "pending"
+    }
+  ],
+  "upstreamWindowsGame": {
+    "version": "0.4.11.9",
+    "releasePage": "https://lilithsthrone.blogspot.com/2026/09/version-04118-hotfix.html",
+    "archivePage": "https://drive.google.com/file/d/1CQQqDZoQdyd3Wwr9Xfpc1B0odZk5olTg/view?usp=sharing",
+    "archiveSizeBytes": 207420844,
+    "archiveSha256": "c9bb3d63ee0bed3da3d174ba157f5225380338aefd1f3ee98d20bc29b7a9f8c1",
+    "buildInputSha256": {
+      "LT.exe": "08e5cdf0faffdfce57a24ebc67042ec84c217dc2e8d0ee09fafb32a368934ca0",
+      "jre1.8.0_172/lib/ext/jfxrt.jar": "89bb6d22ab05c4ad17bb7a4e4ed191c951653a3eb487356a886c4359439cb72d",
+      "jre1.8.0_172/lib/plugin.jar": "2f3fb3eec20861dd92b3707aa94806a949b1028081db6e0983a31c07b985bf54"
+    }
+  },
+  "embeddedPython": {
+    "url": "https://www.python.org/ftp/python/3.11.9/python-3.11.9-embed-amd64.zip",
+    "sha256": "009d6bf7e3b2ddca3d784fa09f90fe54336d5b60f0e0f305c37f400bf83cfd3b"
+  },
+  "verification": {
+    "publicReleaseAssetsMatched": true,
+    "freshGitHubCheckout": true,
+    "freshOfficialBuildInputs": true,
+    "normalBuildMatchedPackageEntries": 50,
+    "releaseBuildMatchedPackageEntries": 51,
+    "matchedNestedJavaEntries": 12,
+    "serverTestsPassed": 10,
+    "runtimeLaunch": "not run during recovery"
+  }
+}
