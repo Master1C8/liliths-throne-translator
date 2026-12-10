@@ -9,18 +9,24 @@ Throne window. Open **Launch Liliths Throne Translator.cmd** and select the
 game’s original `LT.exe` if the launcher prompts for it. The first game
 window can take a few minutes to appear under Parallels.
 
-Choose your language and provider in the separate translator panel. Keep that
-panel open and selected while you play. The game is controlled from its own
-window. The panel mirrors text and sends translations back to the game.
-Switch the panel to Original, English, or close the panel to restore source
-text. Closing the game terminates the launcher and translation service.
+Choose a language from **Translation** in the upper-right corner of the
+original game window. Use **Original English** to restore the source text.
+The translator runs its browser engine in the background and applies text to
+the existing game controls. The game continues to use its own layout,
+keyboard shortcuts, events, and saves.
 
-The default provider is Google. The optional OpenAI-compatible provider uses
-the selected service and the key saved through the panel. Translatable scene
-text is sent to the selected provider when translation is enabled. Credentials
-use Windows Credential Manager. The borrowed CoC2 runtime stores settings and
-translation cache in the panel’s local browser profile. The game’s save
-directory stays with the installation selected at launch.
+Microsoft Edge or Google Chrome must be installed in Windows. The default
+provider is Google. To change provider or advanced settings, close the game
+and launch once from the extracted translator folder with:
+
+```cmd
+resources\python\pythonw.exe -B resources\server.py --settings
+```
+
+This opens the settings panel for that session. The selected provider,
+language, and cache are reused on the next regular launch. Closing the game
+ends the background engine. Source text is sent to the selected provider
+when translation is enabled. API keys use Windows Credential Manager.
 
 ## Build
 
@@ -48,4 +54,4 @@ eligible text and never replaces game elements or event handlers. The local
 service binds to loopback. The game and panel use separate session tokens.
 Timed-out sessions and replaced nodes drop pending translations. Steam and
 CrossOver discovery and Electron CDP injection are specific to CoC2. This
-mod uses a local Windows game and a separate Chromium panel.
+mod uses the original Windows game window with a native language menu and a background Chromium engine.

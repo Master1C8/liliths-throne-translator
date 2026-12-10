@@ -29,11 +29,11 @@ async function until(description, test) {
   throw new Error(`${description} did not finish: ${String(last)}`);
 }
 
-async function game(parts, kind = "story") {
+async function game(parts, kind = "story", language) {
   const response = await fetch(SMOKE_URL + "/lilith/game", {
     method: "POST",
     headers: { "X-VNRevival-Token": SMOKE_GAME_TOKEN, "Content-Type": "application/json" },
-    body: JSON.stringify({ views: [{ role: "main", groups: [
+    body: JSON.stringify({ language, views: [{ role: "main", groups: [
       { id: prefix + "1", kind, parts }
     ] }] })
   });
@@ -97,19 +97,14 @@ try {
       body: Buffer.from(JSON.stringify([[[translated]]])).toString("base64")
     });
   });
-  await protocol.call("Page.navigate", { url: SMOKE_URL + "/#" + SMOKE_PANEL_TOKEN });
+  await protocol.call("Page.navigate", { url: SMOKE_URL + "/engine#" + SMOKE_PANEL_TOKEN });
   const part = [[prefix + "2", source]];
   await until("Source mirrored from game", async () => {
     await game(part);
     return evaluate(`document.querySelector("#mirror")?.textContent === ${JSON.stringify(source)}`);
   });
-  await evaluate(`(() => {
-    const panel = document.getElementById("vnrevival-translator-liliths-throne").shadowRoot;
-    const language = panel.querySelector(".language");
-    language.value = "ru";
-    language.dispatchEvent(new Event("change", { bubbles: true }));
-    return true;
-  })()`);
+  assert.equal(await evaluate("document.documentElement.dataset.mode"), "engine");
+  await game(part, "story", "ru");
   try {
     await until("Translation applied through the real loopback route", async () => {
       const reply = await game(part);
@@ -130,11 +125,11 @@ try {
     throw error;
   }
   assert.equal(providerRequests, 1);
-  await evaluate("window.__vnRevivalTranslator.showOriginal()");
+  await game(part, "story", "en");
   await until("Original mode clears the translated game value", async () => {
     return Object.keys(await game(part)).length === 0;
   });
-  await evaluate("window.__vnRevivalTranslator.showTranslations()");
+  await game(part, "story", "ru");
   await until("Cached translation returned", async () => {
     const reply = await game(part);
     return reply[prefix + "2"] === translated;
@@ -154,6 +149,7 @@ try {
         && cards[0].querySelector("span").textContent === ${JSON.stringify(translated)};
     })()`);
   });
+  await evaluate("delete document.documentElement.dataset.mode");
   for (const width of [1200, 550, 320]) {
     await protocol.call("Emulation.setDeviceMetricsOverride", {
       width, height: 720, deviceScaleFactor: 1, mobile: false
@@ -168,7 +164,7 @@ try {
         && document.documentElement.scrollWidth <= innerWidth;
     })()`), true, `Panel and choice fit at ${width}px`);
   }
-  console.log("Chromium smoke passed: capture, mocked translation, original mode, cached replay, stale node rejection, protected shortcuts, responsive layout");
+  console.log("Chromium smoke passed: native language command, mocked translation, original mode, cached replay, stale node rejection, protected shortcuts, responsive layout");
 } finally {
   protocol?.close();
   browser.kill();

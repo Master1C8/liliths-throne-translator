@@ -10,6 +10,8 @@
     host.shadowRoot.querySelector(".bar").style.cursor = "default";
   }
   const rows = new Map();
+  const runtime = window.__vnRevivalTranslator;
+  const languageSelect = host?.shadowRoot.querySelector(".language");
   let stopped = false;
   let pending = false;
   if (!bridge) {
@@ -82,12 +84,21 @@
     if (pending || stopped) return;
     pending = true;
     try {
-      const { views, ready } = await request("/lilith/state");
+      const { views, ready, language, revision } = await request("/lilith/state");
+      if (language && languageSelect && [...languageSelect.options].some(({value}) => value === language)) {
+        if (languageSelect.value !== language) {
+          languageSelect.value = language;
+          languageSelect.dispatchEvent(new Event("change", { bubbles: true }));
+        }
+        const mode = runtime.settings().mode;
+        if (language === "en" && mode !== "source") runtime.showOriginal();
+        if (language !== "en" && mode !== "translated") runtime.showTranslations();
+      }
       render(views);
       status.textContent = ready
         ? "Connected. Choose a translation language in the panel."
         : "Waiting for the game…";
-      await request("/lilith/patch", { method: "POST", body: JSON.stringify({ text: desired() }) });
+      await request("/lilith/patch", { method: "POST", body: JSON.stringify({ text: desired(), language: runtime.settings().language, revision }) });
     } catch (_) {
       status.textContent = stopped ? "Session ended. Open the launcher to reconnect." : "Reconnecting to the game…";
     } finally {

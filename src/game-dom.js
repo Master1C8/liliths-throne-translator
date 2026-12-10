@@ -4,6 +4,7 @@
   var byNode = new WeakMap();
   var groupIds = new WeakMap();
   var committed = [];
+  var fitted = new Map();
   var nextId = 0;
   var privateSelector = [
     "script", "style", "noscript", "svg", "input", "textarea", "select", "option",
@@ -53,6 +54,44 @@
     return record;
   }
 
+  function restoreLabel(label, record) {
+    label.style.fontSize = record.fontSize;
+    label.style.whiteSpace = record.whiteSpace;
+    label.style.lineHeight = record.lineHeight;
+    label.style.overflowWrap = record.overflowWrap;
+  }
+
+  function fitLabel(label) {
+    var style = window.getComputedStyle(label);
+    var horizontal = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
+    var available = label.clientWidth - horizontal;
+    var range = document.createRange();
+    range.selectNodeContents(label);
+    var width = range.getBoundingClientRect().width;
+    if (available < 12 || width <= available) return;
+    var base = parseFloat(style.fontSize);
+    var scale = available / width;
+    var original = {
+      fontSize: label.style.fontSize,
+      whiteSpace: label.style.whiteSpace,
+      lineHeight: label.style.lineHeight,
+      overflowWrap: label.style.overflowWrap
+    };
+    fitted.set(label, original);
+    if (scale >= 0.72) {
+      label.style.fontSize = Math.floor(base * scale * 10) / 10 + "px";
+    } else {
+      // Keep the physical response grid fixed for longer translations.
+      var frame = label.parentElement.clientHeight;
+      var vertical = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
+      var line = Math.max(8, Math.floor((frame - vertical) / 2));
+      label.style.fontSize = Math.min(base * 0.85, line) + "px";
+      label.style.whiteSpace = "normal";
+      label.style.lineHeight = line + "px";
+      label.style.overflowWrap = "break-word";
+    }
+  }
+
   function sync(serialized, active) {
     var desired = JSON.parse(serialized);
     var groups = Object.create(null);
@@ -60,6 +99,8 @@
     var live = [];
     var liveIds = Object.create(null);
     var characters = 0;
+    var labels = new Set();
+    var changed = false;
     if (active && document.body) {
       var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, null, false);
       for (var node = walker.nextNode(); node && live.length < 1200; node = walker.nextNode()) {
@@ -90,16 +131,37 @@
     }
 
     committed.forEach(function (record) {
-      if (!liveIds[record.id]) restore(record);
+      if (!liveIds[record.id]) {
+        if (record.applied !== null) changed = true;
+        restore(record);
+      }
     });
     live.forEach(function (record) {
       var translated = desired[record.id];
       if (typeof translated !== "string" || !translated.trim() || translated === record.source) {
+        if (record.applied !== null) changed = true;
         restore(record);
       } else if (record.node.nodeValue === record.source || record.node.nodeValue === record.applied) {
-        record.node.nodeValue = translated;
+        if (record.node.nodeValue !== translated) {
+          record.node.nodeValue = translated;
+          changed = true;
+        }
         record.applied = translated;
+        var label = closest(record.node.parentElement, ".response-text");
+        if (label) labels.add(label);
       }
+    });
+    fitted.forEach(function (original, label) {
+      if (!labels.has(label) || changed || original.viewport !== window.innerWidth) {
+        restoreLabel(label, original);
+        fitted.delete(label);
+      }
+    });
+    labels.forEach(function (label) {
+      if (fitted.has(label)) return;
+      fitLabel(label);
+      var original = fitted.get(label);
+      if (original) original.viewport = window.innerWidth;
     });
     committed = live;
     return active ? JSON.stringify({ role: role, groups: ordered }) : "null";

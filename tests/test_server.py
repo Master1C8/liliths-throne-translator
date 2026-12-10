@@ -44,6 +44,22 @@ class MirrorTests(unittest.TestCase):
         mirror.patch({"text": {shortcut: "Сдвиг + 1", NODE: "Откройте дверь."}})
         self.assertEqual(mirror.exchange(payload), {NODE: "Откройте дверь."})
 
+    def test_native_language_change_drops_previous_browser_output(self):
+        mirror = Mirror()
+        mirror.exchange(scene())
+        mirror.patch({"text": {NODE: "Traducción anterior"}, "language": "es", "revision": 0})
+        self.assertEqual(mirror.exchange(scene()), {NODE: "Traducción anterior"})
+        self.assertEqual(mirror.exchange(scene() | {"language": "ru"}), {})
+        self.assertEqual(mirror.read()["language"], "ru")
+        self.assertEqual(mirror.game_status()["X-Lilith-Language"], "ru")
+        mirror.patch({"text": {NODE: "Stale"}, "language": "es", "revision": 0})
+        mirror.patch({"text": {NODE: "Wrong language"}, "language": "es", "revision": 1})
+        self.assertEqual(mirror.exchange(scene()), {})
+        mirror.patch({"text": {NODE: "Новый перевод"}, "language": "ru", "revision": 1})
+        self.assertEqual(mirror.exchange(scene()), {NODE: "Новый перевод"})
+        self.assertIsNone(mirror.read()["language"])
+        self.assertEqual(mirror.game_status()["X-Lilith-Language"], "ru")
+
     def test_expired_panel_restores_original(self):
         mirror = Mirror()
         with patch("server.time.monotonic", return_value=10):
@@ -51,7 +67,8 @@ class MirrorTests(unittest.TestCase):
             mirror.patch({"text": {NODE: "Translation"}})
             self.assertEqual(mirror.exchange(scene()), {NODE: "Translation"})
         with patch("server.time.monotonic", return_value=16):
-            self.assertEqual(mirror.read(), {"ready": False, "views": []})
+            self.assertFalse(mirror.read()["ready"])
+            self.assertEqual(mirror.read()["views"], [])
             self.assertEqual(mirror.exchange(scene()), {})
 
     def test_reject_duplicate_and_malformed_views(self):

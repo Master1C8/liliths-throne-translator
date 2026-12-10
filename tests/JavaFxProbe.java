@@ -62,15 +62,22 @@ public final class JavaFxProbe extends Application {
                     + "if(controls.length!==1 || controls[0].parts.length!==2)return false;"
                     + "var key=controls[0].parts[0],label=controls[0].parts[1],patch={};"
                     + "if(key[1]!=='Shift + 1' || key[2]!=='shortcut' || label[1]!=='Button label')return false;"
-                    + "patch[key[0]]='Invalid translated shortcut';patch[label[0]]='Translated button';"
+                    + "patch[key[0]]='Invalid translated shortcut';patch[label[0]]='A much longer translated button label';"
                     + "bridge.sync(JSON.stringify(patch),true);window.choice.click();"
                     + "return window.choice===document.getElementById('choice') && window.clicked===1"
                     + " && window.choice.querySelector('.hotkey-icon').textContent==='Shift + 1'"
-                    + " && window.choice.querySelector('.response-text').textContent==='Translated button';})()"
+                    + " && window.choice.querySelector('.response-text').textContent==='A much longer translated button label'"
+                    + " && !!window.choice.querySelector('.response-text').style.fontSize;})()"
                 );
                 if (!Boolean.TRUE.equals(controlPreserved)) {
                     throw new AssertionError("Response label, shortcut, or original click handler changed unexpectedly");
                 }
+                Object stylesRestored = engine.executeScript(
+                    "window.__vnLilithTextBridge.sync('{}',true);"
+                    + "window.choice.querySelector('.response-text').style.fontSize===''"
+                    + " && window.choice.querySelector('.response-text').textContent==='Button label';"
+                );
+                if (!Boolean.TRUE.equals(stylesRestored)) throw new AssertionError("Response styling was not restored");
                 System.out.println("JavaFX game DOM checks passed");
             } catch (Throwable error) {
                 error.printStackTrace(System.err);
@@ -79,6 +86,6 @@ public final class JavaFxProbe extends Application {
                 Platform.exit();
             }
         });
-        engine.loadContent("<html><body><p>Open the door.</p><div class='saveLoadButton'>Private source</div><div id='choice' class='response-box'><span class='hotkey-icon'>Shift + 1</span><span class='response-text'>Button label</span></div></body></html>");
+        engine.loadContent("<html><body><p>Open the door.</p><div class='saveLoadButton'>Private source</div><div id='choice' class='response-box' style='width:115px;height:28px;white-space:nowrap'><span class='hotkey-icon'>Shift + 1</span><span class='response-text' style='display:block'>Button label</span></div></body></html>");
     }
 }

@@ -1,0 +1,14 @@
+#lilith-translation-menu {
+    -fx-font-size: 12px;
+    -fx-background-color: #302439;
+    -fx-background-radius: 5px;
+    -fx-border-color: #766080;
+    -fx-border-radius: 5px;
+    -fx-mark-color: #f2e6f4;
+}
+#lilith-translation-menu > .label {
+    -fx-text-fill: #f2e6f4;
+}
+#lilith-translation-menu > .arrow-button > .arrow {
+    -fx-background-color: #f2e6f4;
+}

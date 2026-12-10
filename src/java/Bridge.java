@@ -30,8 +30,12 @@ final class Bridge implements AutoCloseable {
     private final AtomicReference<String> snapshot = new AtomicReference<>("{\"views\":[]}");
     private final Map<WebEngine, String> engines = new IdentityHashMap<>();
     private final Thread worker;
+    private final AtomicReference<String> requestedLanguage = new AtomicReference<>();
+    private final NativeMenu menu = new NativeMenu(requestedLanguage::set);
     private volatile boolean running = true;
     private volatile String desired = "{}";
+    private volatile String language = "en";
+    private volatile boolean connected;
 
     Bridge(String token) {
         if (token == null || !token.matches("[a-f0-9]{64}")) {
@@ -55,9 +59,16 @@ final class Bridge implements AutoCloseable {
     private void loop() {
         while (running) {
             try {
-                desired = exchange(snapshot.get());
+                String command = requestedLanguage.get();
+                String data = snapshot.get();
+                if (command != null) {
+                    data = data.substring(0, data.length() - 1) + ",\"language\":\"" + command + "\"}";
+                }
+                desired = exchange(data);
+                if (command != null) requestedLanguage.compareAndSet(command, null);
             } catch (IOException error) {
                 desired = "{}";
+                connected = false;
             }
             if (queued.compareAndSet(false, true)) {
                 try {
@@ -84,6 +95,7 @@ final class Bridge implements AutoCloseable {
     private void updateViews() {
         MainController controller = Main.mainController;
         if (controller == null) return;
+        if (Main.primaryStage != null) menu.update(Main.primaryStage.getScene(), language, connected);
         StringBuilder payload = new StringBuilder("{\"views\":[");
         appendView(payload, controller.getWebEngine(), "main", true);
         appendView(payload, controller.getWebEngineAttributes(), "attributes", true);
@@ -131,7 +143,11 @@ final class Bridge implements AutoCloseable {
                 out.write(body);
             }
             try (InputStream in = connection.getInputStream()) {
-                return readUtf8(in);
+                String incoming = readUtf8(in);
+                String selected = connection.getHeaderField("X-Lilith-Language");
+                language = selected == null ? "en" : selected;
+                connected = "true".equals(connection.getHeaderField("X-Lilith-Connected"));
+                return incoming;
             }
         } finally {
             connection.disconnect();

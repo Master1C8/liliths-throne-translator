@@ -18,7 +18,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 ROOT = Path(__file__).resolve().parent
 SOURCE = ROOT / "src"
 BASE = ROOT / "vendor" / "coc2"
-VERSION = "0.1.1"
+VERSION = "0.2.1"
 GAME_SHA256 = "08e5cdf0faffdfce57a24ebc67042ec84c217dc2e8d0ee09fafb32a368934ca0"
 PYTHON_SHA256 = "009d6bf7e3b2ddca3d784fa09f90fe54336d5b60f0e0f305c37f400bf83cfd3b"
 PYTHON_URL = "https://www.python.org/ftp/python/3.11.9/python-3.11.9-embed-amd64.zip"
@@ -68,6 +68,11 @@ def package_java(game, output, javac, jar):
         subprocess.run([javac, "--release", "8", "-classpath", classpath, "-d", str(classes),
                         *map(str, sorted((SOURCE / "java").glob("*.java")))], check=True)
         shutil.copy2(SOURCE / "game-dom.js", classes / "game-dom.js")
+        shutil.copy2(SOURCE / "java" / "native-menu.css", classes / "native-menu.css")
+        languages = json.loads((BASE / "src" / "languages.json").read_text(encoding="utf-8"))
+        (classes / "languages.tsv").write_text(
+            "".join(f"{code}\t{native}\n" for code, _, native in languages), encoding="utf-8",
+        )
         subprocess.run([jar, "cf", str(output), "-C", str(classes), "."], check=True)
 
 

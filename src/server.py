@@ -13,7 +13,7 @@ import subprocess
 import sys
 import threading
 import time
-import webbrowser
+import ctypes
 from pathlib import Path
 
 from local_service import (
@@ -34,6 +34,8 @@ ROLES = frozenset({"main", "attributes", "right", "left-buttons", "right-buttons
 KINDS = frozenset({"story", "ui", "control", "tooltip"})
 IDENTIFIER = re.compile(r"[a-z-]{1,16}-[a-f0-9-]{36}:[1-9][0-9]{0,9}")
 HERE = Path(__file__).resolve().parent
+LANGUAGE_CODE = re.compile(r"[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})?")
+
 
 
 def parse_views(payload: dict) -> tuple[list, set[str]]:
@@ -89,10 +91,20 @@ class Mirror:
         self.desired: dict[str, str] = {}
         self.game_seen = 0.0
         self.panel_seen = 0.0
+        self.language = "en"
+        self.requested_language: str | None = None
+        self.revision = 0
 
     def exchange(self, payload: dict) -> dict:
         views, ids = parse_views(payload)
+        language = payload.get("language")
+        if language is not None and (not isinstance(language, str) or not LANGUAGE_CODE.fullmatch(language)):
+            raise ValueError("Invalid target language")
         with self.lock:
+            if language is not None and language != (self.requested_language or self.language):
+                self.requested_language = language
+                self.revision += 1
+                self.desired.clear()
             self.views = views
             self.ids = ids
             self.game_seen = time.monotonic()
@@ -101,10 +113,22 @@ class Mirror:
             self.desired = {key: value for key, value in self.desired.items() if key in ids}
             return self.desired.copy()
 
+    def game_status(self) -> dict[str, str]:
+        with self.lock:
+            return {
+                "X-Lilith-Language": self.requested_language or self.language,
+                "X-Lilith-Connected": str(time.monotonic() - self.panel_seen <= PANEL_LEASE).lower(),
+            }
+
     def read(self) -> dict:
         with self.lock:
             live = time.monotonic() - self.game_seen <= GAME_LEASE
-            return {"views": self.views if live else [], "ready": live and bool(self.views)}
+            return {
+                "views": self.views if live else [],
+                "ready": live and bool(self.views),
+                "language": self.requested_language,
+                "revision": self.revision,
+            }
 
     def patch(self, payload: dict) -> None:
         text = payload.get("text")
@@ -112,9 +136,19 @@ class Mirror:
             raise ValueError("Invalid translation map")
         if any(not isinstance(value, str) or len(value) > 16000 for value in text.values()):
             raise ValueError("Invalid translation value")
+        revision = payload.get("revision", 0)
+        language = payload.get("language")
+        if type(revision) is not int or (language is not None and (
+                not isinstance(language, str) or not LANGUAGE_CODE.fullmatch(language))):
+            raise ValueError("Invalid panel settings")
         with self.lock:
-            self.desired = {key: value for key, value in text.items() if key in self.ids}
             self.panel_seen = time.monotonic()
+            if revision != self.revision or (self.requested_language is not None and language != self.requested_language):
+                return
+            if language is not None:
+                self.language = language
+                self.requested_language = None
+            self.desired = {key: value for key, value in text.items() if key in self.ids}
 
 
 class TranslationService(LocalServiceBridge):
@@ -127,6 +161,8 @@ class TranslationService(LocalServiceBridge):
 class PanelHandler(LocalServiceRequestHandler):
     assets = {
         "/": ("index.html", "text/html; charset=utf-8"),
+        "/engine": ("index.html", "text/html; charset=utf-8"),
+        "/settings": ("index.html", "text/html; charset=utf-8"),
         "/bootstrap.js": ("bootstrap.js", "text/javascript; charset=utf-8"),
         "/mirror.js": ("mirror.js", "text/javascript; charset=utf-8"),
         "/panel.css": ("panel.css", "text/css; charset=utf-8"),
@@ -151,7 +187,7 @@ class PanelHandler(LocalServiceRequestHandler):
         if not re.fullmatch(r"[a-f0-9]{64}", actual) or not secrets.compare_digest(actual, expected):
             raise BridgeError("unauthorized", "Invalid local helper token", 401)
 
-    def _respond(self, status, data, content_type):
+    def _respond(self, status, data, content_type, extra_headers=None):
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(data)))
@@ -162,14 +198,16 @@ class PanelHandler(LocalServiceRequestHandler):
                          "default-src 'none'; frame-ancestors 'none'; script-src 'self'; "
                          "style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
                          "connect-src 'self' https://translate.googleapis.com; base-uri 'none'; form-action 'none'")
+        for name, value in (extra_headers or {}).items():
+            self.send_header(name, value)
         self.end_headers()
         try:
             self.wfile.write(data)
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             pass
 
-    def _json(self, status, data):
-        self._respond(status, json.dumps(data, ensure_ascii=True).encode(), "application/json; charset=utf-8")
+    def _json(self, status, data, headers=None):
+        self._respond(status, json.dumps(data, ensure_ascii=True).encode(), "application/json; charset=utf-8", headers)
 
     def _headers(self, status=200):
         # The inherited credential and provider routes are same-origin here.
@@ -218,7 +256,8 @@ class PanelHandler(LocalServiceRequestHandler):
         try:
             if self.path == "/lilith/game":
                 self._check_token(self.server.game_token)
-                self._json(200, self.server.mirror.exchange(self._read_mirror()))
+                translations = self.server.mirror.exchange(self._read_mirror())
+                self._json(200, translations, self.server.mirror.game_status())
             else:
                 self._require_auth()
                 self.server.mirror.patch(self._read_mirror())
@@ -245,6 +284,7 @@ def powershell(script, *args):
     return subprocess.run(
         ["powershell.exe", "-NoProfile", "-STA", "-EncodedCommand", encoded],
         check=True, capture_output=True, env=env, timeout=180,
+        creationflags=subprocess.CREATE_NO_WINDOW,
     ).stdout.decode("utf-8", errors="replace").strip()
 
 
@@ -285,21 +325,30 @@ def validate_game(game):
     return java
 
 
-def open_panel(url, profile):
-    for variable, relative in (
+def start_browser(url, profile, show_settings):
+    candidates = (
         ("ProgramFiles(x86)", "Microsoft/Edge/Application/msedge.exe"),
         ("ProgramFiles", "Microsoft/Edge/Application/msedge.exe"),
         ("LOCALAPPDATA", "Microsoft/Edge/Application/msedge.exe"),
-    ):
+        ("ProgramFiles", "Google/Chrome/Application/chrome.exe"),
+        ("ProgramFiles(x86)", "Google/Chrome/Application/chrome.exe"),
+        ("LOCALAPPDATA", "Google/Chrome/Application/chrome.exe"),
+    )
+    for variable, relative in candidates:
         root = os.environ.get(variable)
         browser = Path(root) / relative if root else None
         if browser and browser.is_file():
-            subprocess.Popen([str(browser), f"--user-data-dir={profile}", f"--app={url}", "--no-first-run"])
-            return True
-    return webbrowser.open(url)
+            command = [str(browser), f"--user-data-dir={profile}", "--no-first-run",
+                       "--disable-background-mode", "--disable-sync"]
+            if show_settings:
+                command.append(f"--app={url}")
+            else:
+                command.extend(("--headless=new", "--disable-gpu", "--window-size=1450,5000", url))
+            return subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    raise ValueError("Microsoft Edge or Google Chrome is required for the translator engine.")
 
 
-def launch(game, java, server, data):
+def launch(game, java, server, data, show_settings=False):
     already_open = powershell(r"""
         $path = $env:LILITH_ARG_0
         $root = [IO.Path]::GetDirectoryName($path)
@@ -314,19 +363,29 @@ def launch(game, java, server, data):
     env = os.environ.copy()
     env["LILITH_BRIDGE_TOKEN"] = server.game_token
     classpath = os.pathsep.join((str(HERE / "lilith-bridge.jar"), str(game)))
-    process = subprocess.Popen(
-        [str(java), "-Dbuild.type=exe64", "-Dprism.order=sw", "-XX:TieredStopAtLevel=1",
-         "-cp", classpath, "lilith.Launch"],
-        cwd=game.parent, env=env,
-    )
-    if not open_panel(f"{ORIGIN}/#{server.auth_token}", data / "panel-profile"):
-        print("The browser did not open. Close the game and relaunch after selecting a default browser.")
-    return process.wait()
+    page = "settings" if show_settings else "engine"
+    browser = start_browser(f"{ORIGIN}/{page}#{server.auth_token}",
+                            data / "engine-profile", show_settings)
+    try:
+        process = subprocess.Popen(
+            [str(java), "-Dbuild.type=exe64", "-Dprism.order=sw", "-XX:TieredStopAtLevel=1",
+             "-cp", classpath, "lilith.Launch"],
+            cwd=game.parent, env=env,
+        )
+        result = process.wait()
+        if result:
+            raise ValueError(f"Lilith’s Throne exited with Windows status {result}.")
+        return result
+    finally:
+        if browser.poll() is None:
+            browser.terminate()
+            browser.wait(timeout=10)
 
 
 def main():
     parser = argparse.ArgumentParser(description="Lilith's Throne Translator")
     parser.add_argument("game", nargs="?", help="Path to the original v0.4.11.9 LT.exe")
+    parser.add_argument("--settings", action="store_true", help="Open the optional advanced settings window")
     args = parser.parse_args()
     if sys.platform != "win32":
         raise ValueError("Run this launcher in Windows.")
@@ -344,8 +403,7 @@ def main():
         worker.start()
         try:
             (data / "game-path.txt").write_text(str(game), encoding="utf-8")
-            print("Starting Lilith's Throne. The game's first launch can take a few minutes.", flush=True)
-            return launch(game, java, server, data)
+            return launch(game, java, server, data, args.settings)
         finally:
             server.shutdown()
             worker.join()
@@ -355,5 +413,8 @@ if __name__ == "__main__":
     try:
         raise SystemExit(main())
     except (OSError, ValueError, subprocess.SubprocessError) as error:
-        print(error, file=sys.stderr)
+        if sys.platform == "win32":
+            ctypes.windll.user32.MessageBoxW(None, str(error), "Lilith’s Throne Translator", 0x10)
+        else:
+            print(error, file=sys.stderr)
         raise SystemExit(1)
