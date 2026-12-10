@@ -18,7 +18,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 ROOT = Path(__file__).resolve().parent
 SOURCE = ROOT / "src"
 BASE = ROOT / "vendor" / "coc2"
-VERSION = "0.3.1"
+VERSION = "0.3.2"
 GAME_SHA256 = "08e5cdf0faffdfce57a24ebc67042ec84c217dc2e8d0ee09fafb32a368934ca0"
 PYTHON_SHA256 = "009d6bf7e3b2ddca3d784fa09f90fe54336d5b60f0e0f305c37f400bf83cfd3b"
 PYTHON_URL = "https://www.python.org/ftp/python/3.11.9/python-3.11.9-embed-amd64.zip"

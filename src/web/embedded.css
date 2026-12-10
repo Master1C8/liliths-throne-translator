@@ -1,6 +1,14 @@
-html, body { margin: 0; padding: 0; background: #241b2d; color: #f2e6f4; font: 13px/1.4 "Segoe UI", sans-serif; }
+html, body {
+  margin: 0;
+  padding: 0;
+  background: #241b2d;
+  color: #f2e6f4;
+  font: 13px/1.4 "Segoe UI", sans-serif;
+}
 #panel-root { min-width: 0; }
+/* JavaFX 8 WebKit needs physical offsets and margins for these rows. */
 #panel-root .panel {
+  display: block;
   width: 100%;
   max-width: none;
   max-height: none;
@@ -9,11 +17,128 @@ html, body { margin: 0; padding: 0; background: #241b2d; color: #f2e6f4; font: 1
   box-shadow: none;
   overflow: visible;
 }
-#panel-root .panelBody { overflow: visible; }
-#panel-root .quickLanguage { cursor: default; }
-#panel-root .openAICompatibleParameters { display: flex; flex-wrap: wrap; }
-#panel-root .openAICompatibleParameters > label { flex: 1 0 46%; }
-#panel-root textarea { min-height: 7em; }
+#panel-root .panelBody { padding: 0 12px 14px; overflow: visible; }
+#panel-root .quickLanguage { padding: 12px; cursor: default; }
+#panel-root .quickLanguageLabel { flex: 0 0 auto; margin-right: 10px; }
+#panel-root .language { flex: 1 1 auto; width: 0; min-width: 0; }
+#panel-root select,
+#panel-root input:not([type="checkbox"]),
+#panel-root textarea {
+  box-sizing: border-box;
+  display: block;
+  max-width: 100%;
+  min-width: 0;
+  min-height: 32px;
+  line-height: 1.35;
+}
+#panel-root select {
+  -webkit-appearance: none;
+  appearance: none;
+  padding-right: 26px;
+  text-overflow: ellipsis;
+  background-image: linear-gradient(45deg, transparent 50%, #c3adc7 50%),
+                    linear-gradient(135deg, #c3adc7 50%, transparent 50%);
+  background-position: right 14px center, right 9px center;
+  background-repeat: no-repeat;
+  background-size: 5px 5px;
+}
+#panel-root select option { color: #f2e6f4; background: #302439; }
+#panel-root .interfaceTranslationToggle {
+  position: relative;
+  display: block;
+  min-height: 22px;
+  padding: 3px 0;
+}
+#panel-root .auto, #panel-root .interfaceTranslationToggle input {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+#panel-root .interfaceTranslationLabel { display: block; padding-left: 23px; }
+#panel-root .interfaceTranslationLabel::before {
+  position: absolute;
+  top: 3px;
+  left: 0;
+  width: 14px;
+  height: 14px;
+  content: "";
+  border: 1px solid #766080;
+  border-radius: 3px;
+  background: #1d1623;
+  text-align: center;
+  line-height: 14px;
+}
+#panel-root .interfaceTranslationToggle input:checked + .interfaceTranslationLabel::before {
+  content: "✓";
+  color: #201526;
+  background: #d6a3e2;
+}
+#panel-root .interfaceTranslationToggle input:focus + .interfaceTranslationLabel::before,
+#panel-root .auto:focus ~ .autoTrack { outline: 2px solid #d6a3e2; outline-offset: 2px; }
+#panel-root .autoCopy { min-width: 0; }
+#panel-root .autoState { margin-left: 8px; }
+#panel-root .autoTrack { position: relative; margin-left: 10px; }
+#panel-root .translationFeedback { display: block; height: auto; margin: 8px 0 12px; }
+#panel-root .status {
+  display: block;
+  min-height: 28px;
+  max-height: 68px;
+  margin: 0 0 6px;
+  overflow: auto;
+  word-wrap: break-word;
+}
+#panel-root .retry { display: block; height: auto; max-height: none; min-height: 32px; white-space: normal; }
+#panel-root .settings .title { margin: 10px 0 5px; }
+#panel-root .providerHint { margin: 5px 0; word-wrap: break-word; }
+#panel-root .openAICompatibleBox { margin-top: 12px; padding-top: 10px; border-top: 1px solid #62496b; }
+#panel-root .openAICompatiblePreset, #panel-root .endpointField, #panel-root .openAICompatibleModel { margin: 0 0 9px; }
+#panel-root .endpointLabel { margin-bottom: 5px; }
+#panel-root .modelHelp { display: block; margin: 4px 0 9px; }
+#panel-root .modelHelpLink { margin-left: 4px; }
+#panel-root .keyRow { display: flex; align-items: center; margin: 4px 0 6px; }
+#panel-root .keyState { flex: 1 1 auto; min-width: 0; word-wrap: break-word; }
+#panel-root .keyEdit { flex: 0 0 auto; margin-left: 8px; }
+#panel-root .openAICompatibleKey { margin: 0 0 8px; }
+#panel-root .openAICompatibleAdvancedToggle,
+#panel-root .openAICompatiblePromptToggle,
+#panel-root .openAICompatibleGlossaryToggle { min-height: 30px; margin-top: 7px; }
+#panel-root .openAICompatibleParameters { display: flex; }
+#panel-root .openAICompatibleParameters > label { flex: 0 0 50%; min-width: 0; padding-right: 4px; }
+#panel-root .openAICompatibleParameters > label + label { padding: 0 0 0 4px; }
+#panel-root .openAICompatiblePromptLabel,
+#panel-root .openAICompatibleGlossaryLabel { display: flex; flex-wrap: wrap; margin: 6px 0; }
+#panel-root .openAICompatiblePromptReset,
+#panel-root .siteGlossaryStatus { margin-left: 8px; word-wrap: break-word; }
+#panel-root .openAICompatibleGlossaryLabel label { flex: 0 0 auto; }
+#panel-root .siteGlossaryStatus { flex: 1 1 100px; min-width: 0; }
+#panel-root textarea { min-height: 100px; resize: vertical; }
+#panel-root .openAICompatibleSiteGlossary { min-height: 130px; }
+#panel-root .cacheBox { display: block; }
+#panel-root .cacheStats { margin-bottom: 6px; }
+#panel-root .cacheDelete { float: right; }
+#panel-root .cacheBox::after { display: block; content: ""; clear: both; }
+#panel-root [dir="rtl"] .quickLanguageLabel,
+#panel-root [dir="rtl"] .autoTrack,
+#panel-root [dir="rtl"] .keyEdit { margin-right: 8px; margin-left: 0; }
+#panel-root [dir="rtl"] .quickLanguageLabel { margin-right: 0; margin-left: 10px; }
+#panel-root [dir="rtl"] .interfaceTranslationLabel { padding-right: 23px; padding-left: 0; }
+#panel-root [dir="rtl"] .interfaceTranslationLabel::before { right: 0; left: auto; }
+@media (max-width: 310px) {
+  #panel-root .openAICompatibleParameters { display: block; }
+  #panel-root .openAICompatibleParameters > label { display: block; padding: 0; }
+  #panel-root .openAICompatibleParameters > label + label { margin-top: 8px; padding: 0; }
+}
+::-webkit-scrollbar { width: 9px; }
+::-webkit-scrollbar-thumb { background: #62496b; border: 2px solid #241b2d; border-radius: 5px; }
 [hidden] { display: none !important; }
 #question {
   position: fixed;

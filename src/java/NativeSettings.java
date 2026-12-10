@@ -54,13 +54,17 @@ public final class NativeSettings {
 
         Button close = new Button("Close");
         close.setOnAction(event -> close());
+        close.setStyle("-fx-background-color: #392947; -fx-text-fill: #f2e6f4; "
+            + "-fx-background-radius: 5px; -fx-border-color: #62496b; -fx-border-radius: 5px; "
+            + "-fx-padding: 4px 9px;");
         Label title = new Label("Translation settings");
         title.setStyle("-fx-text-fill: #f2e6f4; -fx-font-weight: bold;");
         Region spacer = new Region();
         HBox.setHgrow(spacer, Priority.ALWAYS);
         HBox heading = new HBox(8, title, spacer, close);
         heading.setAlignment(Pos.CENTER_LEFT);
-        heading.setPadding(new Insets(8, 10, 8, 10));
+        heading.setPadding(new Insets(8, 12, 8, 12));
+        heading.setStyle("-fx-background-color: #302439; -fx-border-color: #62496b; -fx-border-width: 0 0 1 0;");
         drawer = new BorderPane(web, heading, null, null, null);
         drawer.setId("lilith-settings-drawer");
         drawer.setStyle("-fx-background-color: #241b2d; -fx-border-color: #766080;");
