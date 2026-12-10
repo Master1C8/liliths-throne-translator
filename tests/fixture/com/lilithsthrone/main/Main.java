@@ -28,13 +28,17 @@ public class Main extends Application {
         stage.setScene(new Scene(new StackPane(), 800, 600));
         WebEngine engine = mainController.getWebEngine();
         Timeline timer = new Timeline(new KeyFrame(Duration.millis(250), event -> {
-            Object text = engine.executeScript("document.querySelector('p') && document.querySelector('p').textContent");
-            if ("Translated synthetic text.".equals(text) && !wasTranslated) {
+            Object translated = engine.executeScript("(function(){var p=document.querySelector('p');"
+                + "return !!p && p.textContent==='در را باز کنید.' && getComputedStyle(p).direction==='rtl'"
+                + " && getComputedStyle(p).textAlign==='right';})()");
+            if (Boolean.TRUE.equals(translated) && !wasTranslated) {
                 wasTranslated = true;
                 System.out.println("APPLIED");
                 System.out.flush();
             }
-            if (wasTranslated && "Open the door.".equals(text)) {
+            if (wasTranslated && Boolean.TRUE.equals(engine.executeScript(
+                "(function(){var p=document.querySelector('p');return p.textContent==='Open the door.'"
+                + " && getComputedStyle(p).direction==='ltr' && p.style.textAlign==='';})()"))) {
                 System.out.println("RESTORED");
                 System.out.flush();
                 Platform.exit();

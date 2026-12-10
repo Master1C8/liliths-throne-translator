@@ -5,6 +5,7 @@
   var groupIds = new WeakMap();
   var committed = [];
   var fitted = new Map();
+  var rtlStyles = new Map();
   var nextId = 0;
   var privateSelector = [
     "script", "style", "noscript", "svg", "input", "textarea", "select", "option",
@@ -15,6 +16,8 @@
   var responseSelector = ".response-box,.response-tab,.response-switcher";
   var controlSelector = "button,a,[role='button'],.normal-button,.title-button,.square-button,.button";
   var shortcutSelector = ".hotkey-icon,.response-switcher,kbd";
+  var proseSelector = "p,li,blockquote,.description,.speech";
+  var rtlProperties = ["direction", "text-align"];
   var blockSelector = [
     "p", "li", "td", "th", "h1", "h2", "h3", "h4", "blockquote",
     ".description", ".speech", ".content-title", ".response-container"
@@ -92,7 +95,26 @@
     }
   }
 
-  function sync(serialized, active) {
+  function syncRtlStyles(blocks) {
+    rtlStyles.forEach(function (properties, block) {
+      if (blocks.has(block)) return;
+      properties.forEach(function (original) {
+        block.style.setProperty(original.name, original.value, original.priority);
+      });
+      rtlStyles.delete(block);
+    });
+    blocks.forEach(function (block) {
+      if (rtlStyles.has(block)) return;
+      var properties = window.getComputedStyle(block).textAlign === "center" ? ["direction"] : rtlProperties;
+      rtlStyles.set(block, properties.map(function (name) {
+        return { name: name, value: block.style.getPropertyValue(name), priority: block.style.getPropertyPriority(name) };
+      }));
+      block.style.setProperty("direction", "rtl", "important");
+      if (properties === rtlProperties) block.style.setProperty("text-align", "right", "important");
+    });
+  }
+
+  function sync(serialized, active, language) {
     var desired = JSON.parse(serialized);
     var groups = Object.create(null);
     var ordered = [];
@@ -100,6 +122,8 @@
     var liveIds = Object.create(null);
     var characters = 0;
     var labels = new Set();
+    var rtl = role === "main" && (language === "fa" || language === "ar" || language === "he");
+    var rtlBlocks = new Set();
     var changed = false;
     if (active && document.body) {
       var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, null, false);
@@ -124,6 +148,7 @@
         var shortcut = closest(parent, shortcutSelector);
         groups[groupId].parts.push(shortcut ? [record.id, record.source, "shortcut"] : [record.id, record.source]);
         if (!shortcut) {
+          record.rtlBlock = rtl && !control && closest(container, proseSelector) === container ? container : null;
           live.push(record);
           liveIds[record.id] = true;
         }
@@ -147,10 +172,12 @@
           changed = true;
         }
         record.applied = translated;
+        if (record.rtlBlock) rtlBlocks.add(record.rtlBlock);
         var label = closest(record.node.parentElement, ".response-text");
         if (label) labels.add(label);
       }
     });
+    syncRtlStyles(rtlBlocks);
     fitted.forEach(function (original, label) {
       if (!labels.has(label) || changed || original.viewport !== window.innerWidth) {
         restoreLabel(label, original);

@@ -67,14 +67,14 @@ with tempfile.TemporaryDirectory() as folder:
                 node = wait_for(deadline, lambda: find_node(server))
 
                 def applied():
-                    http(server, "/lilith/patch", {"text": {node: "Translated synthetic text."}})
+                    http(server, "/lilith/patch", {"text": {node: "در را باز کنید."}, "language": "fa"})
                     return "APPLIED" in marker.read_text(encoding="utf-8", errors="replace")
 
                 wait_for(deadline, applied)
                 http(server, "/lilith/patch", {"text": {}})
                 assert process.wait(timeout=15) == 0
                 assert "RESTORED" in marker.read_text(encoding="utf-8", errors="replace")
-                print("Packaged Windows bridge passed: five WebViews, private text exclusion, apply, restore, shutdown")
+                print("Packaged Windows bridge passed: five WebViews, private text exclusion, Persian RTL, source restoration, shutdown")
             finally:
                 if process.poll() is None:
                     process.terminate()

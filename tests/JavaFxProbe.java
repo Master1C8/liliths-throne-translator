@@ -78,6 +78,7 @@ public final class JavaFxProbe extends Application {
                     + " && window.choice.querySelector('.response-text').textContent==='Button label';"
                 );
                 if (!Boolean.TRUE.equals(stylesRestored)) throw new AssertionError("Response styling was not restored");
+                verifyRtl(engine, bridge);
                 System.out.println("JavaFX game DOM checks passed");
             } catch (Throwable error) {
                 error.printStackTrace(System.err);
@@ -87,5 +88,70 @@ public final class JavaFxProbe extends Application {
             }
         });
         engine.loadContent("<html><body><p>Open the door.</p><div class='saveLoadButton'>Private source</div><div id='choice' class='response-box' style='width:115px;height:28px;white-space:nowrap'><span class='hotkey-icon'>Shift + 1</span><span class='response-text' style='display:block'>Button label</span></div></body></html>");
+    }
+
+    private static void verifyRtl(WebEngine engine, JSObject bridge) {
+        engine.executeScript(
+            "document.body.insertAdjacentHTML('beforeend', \""
+            + "<div id='text-content'><p id='story' style='width:280px;font:20px Arial;"
+            + "direction:ltr;text-align:left!important'>Follow the corridor.</p>"
+            + "<p id='center' style='text-align:center'>A centered title.</p></div>\");"
+            + "window.story=document.getElementById('story'); window.center=document.getElementById('center');"
+            + "window.translationPatch=function(text){var patch={};"
+            + "JSON.parse(window.__vnLilithTextBridge.sync('{}',true)).groups.forEach(function(group){"
+            + "group.parts.forEach(function(part){"
+            + "if(part[1]==='Follow the corridor.' || part[1]==='A centered title.' || part[1]==='Button label')"
+            + "patch[part[0]]=text;});});return JSON.stringify(patch);};"
+            + "window.lineBounds=function(node){var lines=[], range=document.createRange();"
+            + "for(var i=0;i<node.length;i++){if(/\\s/.test(node.data.charAt(i)))continue;"
+            + "range.setStart(node,i);range.setEnd(node,i+1);var rect=range.getBoundingClientRect();"
+            + "if(!rect.width || !rect.height)continue;"
+            + "var line=lines[lines.length-1];"
+            + "if(!line || Math.abs(line.top-rect.top)>3){line={top:rect.top,left:rect.left,right:rect.right};lines.push(line);}"
+            + "line.left=Math.min(line.left,rect.left);line.right=Math.max(line.right,rect.right);}return lines;};"
+        );
+        assertScript(engine, "lineBounds(story.firstChild).length===1", "English fixture did not fit on one line");
+
+        String[][] samples = {
+            {"fa", "در راهروی طولانی قدم بزنید و پس از دیدن ساعت Museum 12:45 به در چوبی نزدیک شوید."},
+            {"ar", "سر في الممر الطويل وانتظر عند الباب الخشبي حتى تشير الساعة Museum 12:45 إلى موعد اللقاء."},
+            {"he", "לכו לאורך המסדרון הארוך וחכו ליד דלת העץ עד שהשעון Museum 12:45 יראה שהגיע הזמן."}
+        };
+        for (String[] sample : samples) {
+            JSObject window = (JSObject) engine.executeScript("window");
+            String patch = (String) window.call("translationPatch", sample[1]);
+            bridge.call("sync", patch, true, sample[0]);
+            assertScript(engine, "getComputedStyle(story).direction==='rtl'", sample[0] + " prose is not RTL");
+            assertScript(engine,
+                "(function(){var lines=lineBounds(story.firstChild);var end=lines[lines.length-1];"
+                + "return lines.length>1 && end.left>lines[0].left+12"
+                + " && Math.abs(end.right-story.getBoundingClientRect().right)<8;})()",
+                sample[0] + " short continuation line is not aligned to the right edge: "
+                + engine.executeScript("JSON.stringify({lines:lineBounds(story.firstChild),"
+                    + "right:story.getBoundingClientRect().right,align:getComputedStyle(story).textAlign})"));
+            assertScript(engine,
+                "getComputedStyle(center).textAlign==='center' && getComputedStyle(choice).direction==='ltr'",
+                sample[0] + " centered text or response grid lost its alignment");
+            if (!sample[1].equals(engine.executeScript("story.textContent"))) {
+                throw new AssertionError(sample[0] + " rendering changed the translated text");
+            }
+        }
+
+        JSObject window = (JSObject) engine.executeScript("window");
+        String patch = (String) window.call("translationPatch", samples[0][1]);
+        bridge.call("sync", patch, true, "fa");
+        bridge.call("sync", "{}", true, "fa");
+        assertScript(engine, "story.textContent==='Follow the corridor.' && story.style.direction==='ltr'"
+            + " && story.style.getPropertyValue('text-align')==='left'"
+            + " && story.style.getPropertyPriority('text-align')==='important'",
+            "Showing the original did not restore prose styling");
+        bridge.call("sync", patch, true, "fa");
+        bridge.call("sync", patch, true, "ru");
+        assertScript(engine, "getComputedStyle(story).direction==='ltr' && getComputedStyle(story).textAlign==='left'",
+            "Switching to a left-to-right language did not restore prose styling");
+    }
+
+    private static void assertScript(WebEngine engine, String script, String message) {
+        if (!Boolean.TRUE.equals(engine.executeScript(script))) throw new AssertionError(message);
     }
 }

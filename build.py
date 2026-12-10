@@ -18,7 +18,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 ROOT = Path(__file__).resolve().parent
 SOURCE = ROOT / "src"
 BASE = ROOT / "vendor" / "coc2"
-VERSION = "0.3.2"
+VERSION = "0.3.3"
 GAME_SHA256 = "08e5cdf0faffdfce57a24ebc67042ec84c217dc2e8d0ee09fafb32a368934ca0"
 PYTHON_SHA256 = "009d6bf7e3b2ddca3d784fa09f90fe54336d5b60f0e0f305c37f400bf83cfd3b"
 PYTHON_URL = "https://www.python.org/ftp/python/3.11.9/python-3.11.9-embed-amd64.zip"
@@ -77,9 +77,9 @@ def package_java(game, output, javac, jar):
         subprocess.run([jar, "cf", str(output), "-C", str(classes), "."], check=True)
 
 
-def python_runtime(supplied, destination):
+def python_runtime(supplied, destination, build_directory):
     if supplied is None:
-        archive = destination.parent / "python-3.11.9.zip"
+        archive = build_directory / "python-3.11.9.zip"
         with urllib.request.urlopen(PYTHON_URL, timeout=45) as response, archive.open("wb") as stream:
             shutil.copyfileobj(response, stream)
     else:
@@ -111,7 +111,7 @@ def main():
         resources.mkdir(parents=True)
         generate_web(resources / "web")
         package_java(args.game.resolve(), resources / "lilith-bridge.jar", args.javac, args.jar)
-        python_runtime(args.python_zip, resources / "python")
+        python_runtime(args.python_zip, resources / "python", Path(temporary))
         for path in (SOURCE / "server.py", BASE / "src" / "local_service.py", BASE / "src" / "openai-compatible.json"):
             shutil.copy2(path, resources / path.name)
         shutil.copy2(BASE / "LICENSE", stage / "LICENSE-CoC2.txt")

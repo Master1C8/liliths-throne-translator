@@ -26,6 +26,16 @@ final class Bridge implements AutoCloseable {
     private static final String SESSION_URL = "http://127.0.0.1:39767/lilith/game";
     private static final String SCRIPT = readScript();
 
+    private static final class TranslationPatch {
+        final String text;
+        final String language;
+
+        TranslationPatch(String text, String language) {
+            this.text = text;
+            this.language = language;
+        }
+    }
+
     private final String token;
     private final AtomicBoolean queued = new AtomicBoolean();
     private final AtomicReference<String> snapshot = new AtomicReference<>("{\"views\":[]}");
@@ -37,8 +47,7 @@ final class Bridge implements AutoCloseable {
     private int actionSequence;
     private String pendingAction;
     private volatile boolean running = true;
-    private volatile String desired = "{}";
-    private volatile String language = "en";
+    private volatile TranslationPatch patch = new TranslationPatch("{}", "en");
     private volatile boolean connected;
     private volatile boolean automatic = true;
     private volatile boolean showingOriginal;
@@ -79,11 +88,11 @@ final class Bridge implements AutoCloseable {
                     request.append(",\"action\":{\"name\":\"").append(pendingAction)
                         .append("\",\"sequence\":").append(actionSequence).append('}');
                 }
-                desired = exchange(request.append('}').toString());
+                patch = exchange(request.append('}').toString());
                 pendingAction = null;
                 if (command != null) requestedLanguage.compareAndSet(command, null);
             } catch (IOException error) {
-                desired = "{}";
+                patch = new TranslationPatch("{}", patch.language);
                 connected = false;
             }
             if (queued.compareAndSet(false, true)) {
@@ -111,20 +120,21 @@ final class Bridge implements AutoCloseable {
     private void updateViews() {
         MainController controller = Main.mainController;
         if (controller == null) return;
-        if (Main.primaryStage != null) menu.update(Main.primaryStage.getScene(), language, connected, automatic, showingOriginal, canRetry);
+        TranslationPatch current = patch;
+        if (Main.primaryStage != null) menu.update(Main.primaryStage.getScene(), current.language, connected, automatic, showingOriginal, canRetry);
         StringBuilder payload = new StringBuilder("{\"views\":[");
-        appendView(payload, controller.getWebEngine(), "main", true);
-        appendView(payload, controller.getWebEngineAttributes(), "attributes", true);
-        appendView(payload, controller.getWebEngineRight(), "right", true);
-        appendView(payload, controller.getWebEngineButtonsLeft(), "left-buttons", true);
-        appendView(payload, controller.getWebEngineButtonsRight(), "right-buttons", true);
+        appendView(payload, controller.getWebEngine(), "main", true, current);
+        appendView(payload, controller.getWebEngineAttributes(), "attributes", true, current);
+        appendView(payload, controller.getWebEngineRight(), "right", true, current);
+        appendView(payload, controller.getWebEngineButtonsLeft(), "left-buttons", true, current);
+        appendView(payload, controller.getWebEngineButtonsRight(), "right-buttons", true, current);
         appendView(payload, controller.getWebEngineTooltip(), "tooltip",
-            controller.getTooltip() != null && controller.getTooltip().isShowing());
+            controller.getTooltip() != null && controller.getTooltip().isShowing(), current);
         if (payload.charAt(payload.length() - 1) == ',') payload.setLength(payload.length() - 1);
         snapshot.set(payload.append("]}").toString());
     }
 
-    private void appendView(StringBuilder payload, WebEngine engine, String role, boolean active) {
+    private void appendView(StringBuilder payload, WebEngine engine, String role, boolean active, TranslationPatch current) {
         if (engine == null || engine.getDocument() == null) return;
         try {
             Object existing = engine.executeScript("window.__vnLilithTextBridge");
@@ -136,14 +146,14 @@ final class Bridge implements AutoCloseable {
             }
             if (!engines.containsKey(engine)) return;
             JSObject bridge = (JSObject) existing;
-            String json = (String) bridge.call("sync", desired, active);
+            String json = (String) bridge.call("sync", current.text, active, current.language);
             if (!"null".equals(json)) payload.append(json).append(',');
         } catch (RuntimeException changedDocument) {
             // JavaFX can replace a document between accesses. The next tick rebinds it.
         }
     }
 
-    private String exchange(String data) throws IOException {
+    private TranslationPatch exchange(String data) throws IOException {
         HttpURLConnection connection = (HttpURLConnection) new URL(SESSION_URL).openConnection(java.net.Proxy.NO_PROXY);
         connection.setInstanceFollowRedirects(false);
         connection.setConnectTimeout(750);
@@ -161,12 +171,11 @@ final class Bridge implements AutoCloseable {
             try (InputStream in = connection.getInputStream()) {
                 String incoming = readUtf8(in);
                 String selected = connection.getHeaderField("X-Lilith-Language");
-                language = selected == null ? "en" : selected;
                 connected = "true".equals(connection.getHeaderField("X-Lilith-Connected"));
                 automatic = "true".equals(connection.getHeaderField("X-Lilith-Auto"));
                 showingOriginal = "source".equals(connection.getHeaderField("X-Lilith-Mode"));
                 canRetry = "true".equals(connection.getHeaderField("X-Lilith-Retry"));
-                return incoming;
+                return new TranslationPatch(incoming, selected == null ? "en" : selected);
             }
         } finally {
             connection.disconnect();

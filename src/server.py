@@ -109,7 +109,7 @@ class Mirror:
         self.embedded_notice: dict | None = None
         self.embedded_events: list[dict] = []
 
-    def exchange(self, payload: dict) -> dict:
+    def exchange(self, payload: dict) -> tuple[dict[str, str], dict[str, str]]:
         views, ids = parse_views(payload)
         language = payload.get("language")
         if language is not None and (not isinstance(language, str) or not LANGUAGE_CODE.fullmatch(language)):
@@ -136,16 +136,13 @@ class Mirror:
             self.views = views
             self.ids = ids
             self.game_seen = time.monotonic()
-            if self.game_seen - self.panel_seen > PANEL_LEASE:
+            connected = self.game_seen - self.panel_seen <= PANEL_LEASE
+            if not connected:
                 self.desired.clear()
             self.desired = {key: value for key, value in self.desired.items() if key in ids}
-            return self.desired.copy()
-
-    def game_status(self) -> dict[str, str]:
-        with self.lock:
-            return {
+            return self.desired.copy(), {
                 "X-Lilith-Language": self.requested_language or self.language,
-                "X-Lilith-Connected": str(time.monotonic() - self.panel_seen <= PANEL_LEASE).lower(),
+                "X-Lilith-Connected": str(connected).lower(),
                 "X-Lilith-Mode": self.mode,
                 "X-Lilith-Auto": str(self.auto).lower(),
                 "X-Lilith-Retry": str(self.can_retry).lower(),
@@ -361,8 +358,8 @@ class PanelHandler(LocalServiceRequestHandler):
         try:
             if self.path == "/lilith/game":
                 self._check_token(self.server.game_token)
-                translations = self.server.mirror.exchange(self._read_mirror())
-                self._json(200, translations, self.server.mirror.game_status())
+                translations, headers = self.server.mirror.exchange(self._read_mirror())
+                self._json(200, translations, headers)
             elif self.path == "/lilith/embedded-event":
                 self._check_token(self.server.game_token)
                 self.server.mirror.embedded_event(self._read_mirror())

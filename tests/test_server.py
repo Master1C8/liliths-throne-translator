@@ -23,14 +23,14 @@ def scene(node=NODE, source="Open the door."):
 class MirrorTests(unittest.TestCase):
     def test_only_current_node_ids_receive_translations(self):
         mirror = Mirror()
-        self.assertEqual(mirror.exchange(scene()), {})
+        self.assertEqual(mirror.exchange(scene())[0], {})
         mirror.patch({"text": {NODE: "Откройте дверь.", PREFIX + "99": "Unseen"}})
-        self.assertEqual(mirror.exchange(scene()), {NODE: "Откройте дверь."})
+        self.assertEqual(mirror.exchange(scene())[0], {NODE: "Откройте дверь."})
         next_scene = scene(PREFIX + "3", "Open the window.")
-        self.assertEqual(mirror.exchange(next_scene), {})
+        self.assertEqual(mirror.exchange(next_scene)[0], {})
         self.assertTrue(mirror.read()["ready"])
         mirror.patch({"text": {NODE: "Stale response"}})
-        self.assertEqual(mirror.exchange(next_scene), {})
+        self.assertEqual(mirror.exchange(next_scene)[0], {})
 
     def test_shortcut_is_visible_but_cannot_receive_a_patch(self):
         mirror = Mirror()
@@ -42,39 +42,44 @@ class MirrorTests(unittest.TestCase):
         mirror.exchange(payload)
         self.assertEqual(mirror.read()["views"], payload["views"])
         mirror.patch({"text": {shortcut: "Сдвиг + 1", NODE: "Откройте дверь."}})
-        self.assertEqual(mirror.exchange(payload), {NODE: "Откройте дверь."})
+        self.assertEqual(mirror.exchange(payload)[0], {NODE: "Откройте дверь."})
 
     def test_native_language_change_drops_previous_browser_output(self):
         mirror = Mirror()
         mirror.exchange(scene())
         mirror.patch({"text": {NODE: "Traducción anterior"}, "language": "es", "revision": 0})
-        self.assertEqual(mirror.exchange(scene()), {NODE: "Traducción anterior"})
-        self.assertEqual(mirror.exchange(scene() | {"language": "ru"}), {})
+        translations, headers = mirror.exchange(scene())
+        self.assertEqual(translations, {NODE: "Traducción anterior"})
+        self.assertEqual(headers["X-Lilith-Language"], "es")
+        translations, headers = mirror.exchange(scene() | {"language": "ru"})
+        self.assertEqual(translations, {})
         self.assertEqual(mirror.read()["language"], "ru")
-        self.assertEqual(mirror.game_status()["X-Lilith-Language"], "ru")
+        self.assertEqual(headers["X-Lilith-Language"], "ru")
         mirror.patch({"text": {NODE: "Stale"}, "language": "es", "revision": 0})
         mirror.patch({"text": {NODE: "Wrong language"}, "language": "es", "revision": 1})
-        self.assertEqual(mirror.exchange(scene()), {})
+        self.assertEqual(mirror.exchange(scene())[0], {})
         mirror.patch({"text": {NODE: "Новый перевод"}, "language": "ru", "revision": 1})
-        self.assertEqual(mirror.exchange(scene()), {NODE: "Новый перевод"})
+        translations, headers = mirror.exchange(scene())
+        self.assertEqual(translations, {NODE: "Новый перевод"})
         self.assertIsNone(mirror.read()["language"])
-        self.assertEqual(mirror.game_status()["X-Lilith-Language"], "ru")
+        self.assertEqual(headers["X-Lilith-Language"], "ru")
 
     def test_native_actions_are_acknowledged_without_changing_language(self):
         mirror = Mirror()
         mirror.exchange(scene())
         mirror.patch({"text": {NODE: "Перевод"}, "language": "ru"})
         source_action = {"sequence": 1, "name": "original"}
-        self.assertEqual(mirror.exchange(scene() | {"action": source_action}), {})
+        self.assertEqual(mirror.exchange(scene() | {"action": source_action})[0], {})
         mirror.exchange(scene() | {"action": source_action})
         self.assertEqual(mirror.read()["actions"], [source_action])
         mirror.patch({"text": {NODE: "Перевод"}, "revision": 1, "acknowledged": 1,
                       "language": "ru", "mode": "source", "auto": False})
-        self.assertEqual(mirror.exchange(scene()), {})
+        translations, headers = mirror.exchange(scene())
+        self.assertEqual(translations, {})
         self.assertEqual(mirror.read()["actions"], [])
-        self.assertEqual(mirror.game_status()["X-Lilith-Language"], "ru")
-        self.assertEqual(mirror.game_status()["X-Lilith-Mode"], "source")
-        self.assertEqual(mirror.game_status()["X-Lilith-Auto"], "false")
+        self.assertEqual(headers["X-Lilith-Language"], "ru")
+        self.assertEqual(headers["X-Lilith-Mode"], "source")
+        self.assertEqual(headers["X-Lilith-Auto"], "false")
 
     def test_embedded_settings_exchange_only_while_drawer_is_open(self):
         mirror = Mirror()
@@ -97,11 +102,11 @@ class MirrorTests(unittest.TestCase):
         with patch("server.time.monotonic", return_value=10):
             mirror.exchange(scene())
             mirror.patch({"text": {NODE: "Translation"}})
-            self.assertEqual(mirror.exchange(scene()), {NODE: "Translation"})
+            self.assertEqual(mirror.exchange(scene())[0], {NODE: "Translation"})
         with patch("server.time.monotonic", return_value=16):
             self.assertFalse(mirror.read()["ready"])
             self.assertEqual(mirror.read()["views"], [])
-            self.assertEqual(mirror.exchange(scene()), {})
+            self.assertEqual(mirror.exchange(scene())[0], {})
 
     def test_reject_duplicate_and_malformed_views(self):
         duplicate = scene()
