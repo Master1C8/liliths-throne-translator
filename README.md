@@ -46,8 +46,9 @@ source commit and package version to `vnrevival-release.json` at the ZIP root.
 
 The browser runtime, panel, provider definitions, languages, and local
 credential service come from CoC2 Translator commit
-`3180aa24838b3d25c8cbe93ddc9c7b67430b9b98`. The included CoC2 source files
-remain byte-identical to that revision. See `vendor/coc2/LICENSE`.
+`3180aa24838b3d25c8cbe93ddc9c7b67430b9b98`. The bundled local service accepts
+numeric locale regions such as `es-419` when fetching the VN Revival glossary.
+See `vendor/coc2/LICENSE`.
 
 The JavaFX bridge handles six separate game WebViews. It forwards only
 eligible text and never replaces game elements or event handlers. The local

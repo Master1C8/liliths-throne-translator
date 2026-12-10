@@ -831,7 +831,7 @@ class LocalServiceBridge:
     def site_translation_config(self, game_slug: Any, locale: Any) -> dict[str, Any]:
         if not isinstance(game_slug, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,99}", game_slug):
             raise BridgeError("site_config_invalid", "The VN Revival game identifier is invalid", 400)
-        if not isinstance(locale, str) or not re.fullmatch(r"[A-Za-z]{2,3}(?:-[A-Za-z]{2,4})?", locale):
+        if not isinstance(locale, str) or not re.fullmatch(r"[A-Za-z]{2,3}(?:-(?:[A-Za-z]{2,4}|[0-9]{3}))?", locale):
             raise BridgeError("site_config_invalid", "The VN Revival locale is invalid", 400)
 
         query = urllib.parse.urlencode({"locale": locale, "offset": 0, "limit": 1000})

@@ -2,9 +2,11 @@ import json
 import tempfile
 import threading
 import unittest
+from io import BytesIO
 from pathlib import Path
 from unittest.mock import patch
 from urllib.error import HTTPError
+from urllib.parse import parse_qs, urlsplit
 from urllib.request import Request, urlopen
 
 from server import BridgeError, Mirror, TranslationService, parse_views, server_for
@@ -125,6 +127,28 @@ class MirrorTests(unittest.TestCase):
                 parent.assert_not_called()
                 service.openai_translate("ru", "Russian", "Synthetic", "gpt-6.2-sol")
                 parent.assert_called_once()
+
+
+class GlossaryTests(unittest.TestCase):
+    def test_vnrevival_glossary_preserves_language_and_region_codes(self):
+        glossary = {"total": 1, "entries": [{
+            "id": "museum", "term": "Museum", "translation": {"term": "Museo"},
+        }]}
+        with tempfile.TemporaryDirectory() as folder:
+            service = TranslationService(Path(folder))
+            for locale in ("es", "pt-BR", "zh-TW", "es-419"):
+                with self.subTest(locale=locale), patch("local_service.open_url") as request:
+                    request.return_value = BytesIO(json.dumps(glossary).encode())
+                    result = service.site_translation_config("liliths-throne", locale)
+                    request.assert_called_once()
+                    url = urlsplit(request.call_args.args[0].full_url)
+                    self.assertEqual(url.path, "/games/liliths-throne/glossary")
+                    self.assertEqual(parse_qs(url.query)["locale"], [locale])
+                    self.assertEqual(result["glossary"], "Museum = Museo")
+            with patch("local_service.open_url") as request:
+                with self.assertRaisesRegex(BridgeError, "VN Revival locale is invalid"):
+                    service.site_translation_config("liliths-throne", "es-41")
+                request.assert_not_called()
 
 
 class EndpointTests(unittest.TestCase):
