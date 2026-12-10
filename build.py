@@ -1,0 +1,129 @@
+#!/usr/bin/env python3
+"""Build the Windows mod using the supported game and official embedded Python."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import urllib.request
+from pathlib import Path
+from zipfile import ZIP_DEFLATED, ZipFile
+
+ROOT = Path(__file__).resolve().parent
+SOURCE = ROOT / "src"
+BASE = ROOT / "vendor" / "coc2"
+VERSION = "0.1.0"
+GAME_SHA256 = "08e5cdf0faffdfce57a24ebc67042ec84c217dc2e8d0ee09fafb32a368934ca0"
+PYTHON_SHA256 = "009d6bf7e3b2ddca3d784fa09f90fe54336d5b60f0e0f305c37f400bf83cfd3b"
+PYTHON_URL = "https://www.python.org/ftp/python/3.11.9/python-3.11.9-embed-amd64.zip"
+ARCHIVE = f"Liliths-Throne-Translator-Windows-{VERSION}.zip"
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def generate_web(web):
+    web.mkdir(parents=True, exist_ok=True)
+    for name in ("index.html", "bootstrap.js", "mirror.js", "panel.css"):
+        shutil.copy2(SOURCE / "web" / name, web / name)
+    config = json.loads((SOURCE / "config.json").read_text(encoding="utf-8"))
+    with tempfile.TemporaryDirectory() as temporary:
+        temporary = Path(temporary)
+        languages, openai = temporary / "languages.js", temporary / "openai.js"
+        for script, data, result in (
+            ("generate-languages-js.py", "languages.json", languages),
+            ("generate-openai-config.py", "openai-compatible.json", openai),
+        ):
+            subprocess.run([sys.executable, str(BASE / "scripts" / script),
+                            str(BASE / "src" / data), str(result)], check=True)
+        runtime = BASE / "src"
+        chunks = [
+            languages.read_text(encoding="utf-8"),
+            openai.read_text(encoding="utf-8"),
+            f"window.VNRevivalGameConfig = Object.freeze({json.dumps(config)});",
+            *(path.read_text(encoding="utf-8") for path in (
+                runtime / "translation-core.js", runtime / "providers.js",
+                runtime / "interface-presets.js", runtime / "panel-view.js",
+                SOURCE / "web" / "adapter.js", runtime / "translator-runtime.js",
+            )),
+        ]
+        (web / "translator.js").write_text("\n;\n".join(chunks).replace("__VERSION__", VERSION), encoding="utf-8")
+
+
+def package_java(game, output, javac, jar):
+    if digest(game) != GAME_SHA256:
+        raise ValueError("Unsupported LT.exe SHA-256")
+    lib = game.parent / "jre1.8.0_172" / "lib"
+    classpath = os.pathsep.join(map(str, (game, lib / "ext" / "jfxrt.jar", lib / "plugin.jar")))
+    with tempfile.TemporaryDirectory() as temporary:
+        classes = Path(temporary)
+        subprocess.run([javac, "--release", "8", "-classpath", classpath, "-d", str(classes),
+                        *map(str, sorted((SOURCE / "java").glob("*.java")))], check=True)
+        shutil.copy2(SOURCE / "game-dom.js", classes / "game-dom.js")
+        subprocess.run([jar, "cf", str(output), "-C", str(classes), "."], check=True)
+
+
+def python_runtime(supplied, destination):
+    if supplied is None:
+        archive = destination.parent / "python-3.11.9.zip"
+        with urllib.request.urlopen(PYTHON_URL, timeout=45) as response, archive.open("wb") as stream:
+            shutil.copyfileobj(response, stream)
+    else:
+        archive = supplied
+    if digest(archive) != PYTHON_SHA256:
+        raise ValueError("Unexpected Python embeddable archive SHA-256")
+    with ZipFile(archive) as bundle:
+        bundle.extractall(destination)
+    search_path = destination / "python311._pth"
+    paths = search_path.read_text(encoding="utf-8").splitlines()
+    # Embedded Python gets its module search path from this file.
+    paths.insert(paths.index(".") + 1, "..")
+    search_path.write_text("\n".join(paths) + "\n", encoding="utf-8")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--game", required=True, type=Path, help="Path to v0.4.11.9 LT.exe")
+    parser.add_argument("--python-zip", type=Path, help="Optional verified copy of the official Python ZIP")
+    parser.add_argument("--javac", default="javac")
+    parser.add_argument("--jar", default="jar")
+    args = parser.parse_args()
+    output = ROOT / "dist"
+    output.mkdir(exist_ok=True)
+    target = output / ARCHIVE
+    with tempfile.TemporaryDirectory(dir=output) as temporary:
+        stage = Path(temporary) / "Liliths Throne Translator"
+        resources = stage / "resources"
+        resources.mkdir(parents=True)
+        generate_web(resources / "web")
+        package_java(args.game.resolve(), resources / "lilith-bridge.jar", args.javac, args.jar)
+        python_runtime(args.python_zip, resources / "python")
+        for path in (SOURCE / "server.py", BASE / "src" / "local_service.py", BASE / "src" / "openai-compatible.json"):
+            shutil.copy2(path, resources / path.name)
+        shutil.copy2(BASE / "LICENSE", stage / "LICENSE-CoC2.txt")
+        shutil.copy2(ROOT / "README.md", stage / "README.md")
+        shutil.copy2(SOURCE / "Launch Liliths Throne Translator.cmd", stage)
+        built = Path(temporary) / ARCHIVE
+        with ZipFile(built, "w", ZIP_DEFLATED, compresslevel=9) as bundle:
+            for path in sorted(stage.rglob("*")):
+                if path.is_file():
+                    bundle.write(path, path.relative_to(stage.parent).as_posix())
+        if built.stat().st_size > 100_000_000:
+            raise ValueError("The Windows ZIP exceeds the 100 MB packaging target")
+        with ZipFile(built) as bundle:
+            if bundle.testzip() is not None:
+                raise ValueError("The Windows ZIP failed its integrity check")
+        os.replace(built, target)
+    print(f"{digest(target)}  {target.name}  ({target.stat().st_size:,} bytes)")
+
+
+if __name__ == "__main__":
+    main()

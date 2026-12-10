@@ -1,0 +1,104 @@
+import json
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+from server import BridgeError, Mirror, TranslationService, parse_views, server_for
+
+PREFIX = "main-11111111-1111-1111-1111-111111111111:"
+GROUP = PREFIX + "1"
+NODE = PREFIX + "2"
+
+
+def scene(node=NODE, source="Open the door."):
+    return {"views": [{"role": "main", "groups": [
+        {"id": GROUP, "kind": "story", "parts": [[node, source]]}
+    ]}]}
+
+
+class MirrorTests(unittest.TestCase):
+    def test_only_current_node_ids_receive_translations(self):
+        mirror = Mirror()
+        self.assertEqual(mirror.exchange(scene()), {})
+        mirror.patch({"text": {NODE: "Откройте дверь.", PREFIX + "99": "Unseen"}})
+        self.assertEqual(mirror.exchange(scene()), {NODE: "Откройте дверь."})
+        next_scene = scene(PREFIX + "3", "Open the window.")
+        self.assertEqual(mirror.exchange(next_scene), {})
+        self.assertTrue(mirror.read()["ready"])
+        mirror.patch({"text": {NODE: "Stale response"}})
+        self.assertEqual(mirror.exchange(next_scene), {})
+
+    def test_expired_panel_restores_original(self):
+        mirror = Mirror()
+        with patch("server.time.monotonic", return_value=10):
+            mirror.exchange(scene())
+            mirror.patch({"text": {NODE: "Translation"}})
+            self.assertEqual(mirror.exchange(scene()), {NODE: "Translation"})
+        with patch("server.time.monotonic", return_value=16):
+            self.assertEqual(mirror.read(), {"ready": False, "views": []})
+            self.assertEqual(mirror.exchange(scene()), {})
+
+    def test_reject_duplicate_and_malformed_views(self):
+        duplicate = scene()
+        duplicate["views"][0]["groups"][0]["parts"].append([NODE, "Duplicate"])
+        with self.assertRaisesRegex(ValueError, "Invalid text part"):
+            parse_views(duplicate)
+        self.assertEqual(parse_views(scene())[1], {NODE})
+
+    def test_astra_model_is_blocked_before_inherited_provider(self):
+        with tempfile.TemporaryDirectory() as folder:
+            service = TranslationService(Path(folder))
+            with patch("server.LocalServiceBridge.openai_translate", return_value={}) as parent:
+                with self.assertRaises(BridgeError) as blocked:
+                    service.openai_translate("ru", "Russian", "Synthetic", "provider/GPT-6-ASTRA")
+                self.assertEqual(blocked.exception.code, "unsupported_model")
+                parent.assert_not_called()
+                service.openai_translate("ru", "Russian", "Synthetic", "gpt-6.2-sol")
+                parent.assert_called_once()
+
+
+class EndpointTests(unittest.TestCase):
+    def test_separate_tokens_and_rebinding_guard(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            service = TranslationService(root / "data")
+            with server_for(0, service, root) as server:
+                worker = threading.Thread(target=server.serve_forever, daemon=True)
+                worker.start()
+                origin = "http://127.0.0.1:" + str(server.server_address[1])
+
+                def request(route, token, data=None, **headers):
+                    headers["X-VNRevival-Token"] = token
+                    body = json.dumps(data).encode() if data is not None else None
+                    with urlopen(Request(origin + route, body, headers), timeout=5) as response:
+                        return json.load(response)
+
+                try:
+                    for route, token, payload in (
+                        ("/lilith/game", server.auth_token, scene()),
+                        ("/lilith/state", server.game_token, None),
+                        ("/lilith/patch", server.game_token, {"text": {}}),
+                    ):
+                        with self.subTest(route=route), self.assertRaises(HTTPError) as error:
+                            request(route, token, payload)
+                        self.assertEqual(error.exception.code, 401)
+                        error.exception.close()
+                    with self.assertRaises(HTTPError) as error:
+                        request("/lilith/state", server.auth_token, Origin="https://untrusted.invalid")
+                    self.assertEqual(error.exception.code, 403)
+                    error.exception.close()
+                    with self.assertRaises(HTTPError) as error:
+                        request("/lilith/state", server.auth_token, Host="untrusted.invalid")
+                    self.assertEqual(error.exception.code, 403)
+                    error.exception.close()
+                    self.assertEqual(request("/lilith/game", server.game_token, scene()), {})
+                    self.assertEqual(request("/lilith/state", server.auth_token)["views"], scene()["views"])
+                    request("/lilith/patch", server.auth_token, {"text": {NODE: "Translated"}})
+                    self.assertEqual(request("/lilith/game", server.game_token, scene()), {NODE: "Translated"})
+                finally:
+                    server.shutdown()
+                    worker.join(timeout=5)

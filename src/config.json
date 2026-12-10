@@ -1,0 +1,16 @@
+{
+  "id": "liliths-throne",
+  "title": "Lilith’s Throne",
+  "shortTitle": "Lilith’s Throne",
+  "translatorName": "Lilith’s Throne Translator",
+  "sourceLanguage": "en",
+  "supportedVersions": ["0.4.11.9"],
+  "storageNamespace": "liliths-throne-translator",
+  "cacheDatabase": "liliths-throne-translator-cache",
+  "siteSlug": "liliths-throne",
+  "theme": {
+    "background": "#241b2d", "surface": "#302439", "field": "#1d1623",
+    "text": "#f2e6f4", "muted": "#c3adc7", "border": "#62496b",
+    "accent": "#d6a3e2", "onAccent": "#201526"
+  }
+}

@@ -1,0 +1,10 @@
+:root { color-scheme: dark; font-family: system-ui, sans-serif; background: #1d1623; color: #f2e6f4; }
+body { margin: 0; padding: 1.25rem clamp(1rem, 4vw, 3rem); }
+header { margin-bottom: 1.1rem; }
+h1 { margin: 0; font-size: 1.4rem; }
+#bridge-status { margin: .35rem 0 0; color: #c3adc7; }
+#mirror { display: grid; gap: .35rem; max-width: 62rem; padding-right: min(37vw, 23rem); padding-bottom: 2rem; }
+[data-lilith-row] { white-space: pre-wrap; overflow-wrap: anywhere; min-height: 1px; }
+[data-kind="control"] { color: #e6c1eb; }
+[data-kind="tooltip"] { color: #d4c2dd; }
+@media (max-width: 620px) { #mirror { padding-right: 0; padding-top: 3rem; } }

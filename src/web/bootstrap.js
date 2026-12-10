@@ -1,0 +1,12 @@
+(function () {
+  "use strict";
+  const token = location.hash.slice(1);
+  if (/^[a-f0-9]{64}$/.test(token)) {
+    sessionStorage.setItem("lilith.panel.session", token);
+    history.replaceState(null, "", "/");
+  }
+  const session = sessionStorage.getItem("lilith.panel.session");
+  if (/^[a-f0-9]{64}$/.test(session || "")) {
+    window.__vnRevivalLocalBridge = { baseURL: location.origin, token: session };
+  }
+})();

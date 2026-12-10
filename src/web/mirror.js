@@ -1,0 +1,92 @@
+(function () {
+  "use strict";
+  const bridge = window.__vnRevivalLocalBridge;
+  const status = document.getElementById("bridge-status");
+  const mirror = document.getElementById("mirror");
+  const rows = new Map();
+  let stopped = false;
+  let pending = false;
+  if (!bridge) {
+    status.textContent = "Open this panel from the translator launcher.";
+    return;
+  }
+
+  async function request(path, init = {}) {
+    const response = await fetch(path, {
+      ...init,
+      cache: "no-store",
+      headers: { "X-VNRevival-Token": bridge.token, "Content-Type": "application/json" }
+    });
+    if (response.status === 401) stopped = true;
+    if (!response.ok) throw new Error("Local bridge disconnected");
+    return response.json();
+  }
+
+  function render(views) {
+    const seen = new Set();
+    let cursor = mirror.firstChild;
+    for (const view of views) {
+      for (const group of view.groups) {
+        seen.add(group.id);
+        const signature = JSON.stringify([group.kind, group.parts]);
+        let row = rows.get(group.id);
+        if (!row || row.signature !== signature) {
+          const element = document.createElement("div");
+          element.dataset.lilithRow = "";
+          element.dataset.kind = group.kind;
+          const nodes = group.parts.map(([id, source]) => {
+            const wrapper = document.createElement("span");
+            const node = document.createTextNode(source);
+            wrapper.appendChild(node);
+            element.appendChild(wrapper);
+            return { id, source, node };
+          });
+          if (row) {
+            if (cursor === row.element) cursor = row.element.nextSibling;
+            row.element.remove();
+          }
+          row = { element, nodes, signature };
+          rows.set(group.id, row);
+        }
+        if (row.element !== cursor) mirror.insertBefore(row.element, cursor);
+        cursor = row.element.nextSibling;
+      }
+    }
+    for (const [key, row] of rows) {
+      if (!seen.has(key)) {
+        row.element.remove();
+        rows.delete(key);
+      }
+    }
+  }
+
+  function desired() {
+    const result = {};
+    for (const { nodes } of rows.values()) {
+      for (const { id, source, node } of nodes) {
+        if (node.nodeValue !== source) result[id] = node.nodeValue;
+      }
+    }
+    return result;
+  }
+
+  async function tick() {
+    if (pending || stopped) return;
+    pending = true;
+    try {
+      const { views, ready } = await request("/lilith/state");
+      render(views);
+      status.textContent = ready
+        ? "Connected. Choose a translation language in the panel."
+        : "Waiting for the game…";
+      await request("/lilith/patch", { method: "POST", body: JSON.stringify({ text: desired() }) });
+    } catch (_) {
+      status.textContent = stopped ? "Session ended. Open the launcher to reconnect." : "Reconnecting to the game…";
+    } finally {
+      pending = false;
+    }
+  }
+
+  void tick();
+  setInterval(tick, 500);
+})();
