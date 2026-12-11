@@ -110,7 +110,7 @@
     if (pending || stopped) return;
     pending = true;
     try {
-      const { views, ready, language, revision, actions, embedded, close_browser: closeBrowser } = await request("/lilith/state");
+      const { views, ready, language, revision, actions, embedded, game_version, close_browser: closeBrowser } = await request("/lilith/state");
       if (closeBrowser) {
         stopped = true;
         window.close();
@@ -125,6 +125,7 @@
         if (language === "en" && mode !== "source") runtime.showOriginal();
         if (language !== "en" && mode !== "translated") runtime.showTranslations();
       }
+      window.LilithGameVersion = game_version;
       render(views);
       applyActions(actions || []);
       if (embedded) await window.LilithPanelProxy.sync(request, host.shadowRoot);

@@ -4,7 +4,6 @@
   "shortTitle": "Lilith’s Throne",
   "translatorName": "Lilith’s Throne Translator",
   "sourceLanguage": "en",
-  "supportedVersions": ["0.4.11.9"],
   "storageNamespace": "liliths-throne-translator",
   "cacheDatabase": "liliths-throne-translator-cache",
   "siteSlug": "liliths-throne",

@@ -8,7 +8,7 @@
     controlSelectors: ['[data-kind="control"]'],
     tooltipSelectors: ['[data-kind="tooltip"]'],
     containerSelectors: [row],
-    getGameVersion: () => "0.4.11.9",
+    getGameVersion: () => window.LilithGameVersion || "",
     hasSourceText: (text, core) => core.hasEnglishText(text),
     classifyNode(node) {
       return node.parentElement?.closest(row)?.dataset.kind;

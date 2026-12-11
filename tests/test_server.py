@@ -1,4 +1,6 @@
 import json
+import os
+import subprocess
 import tempfile
 import threading
 import unittest
@@ -8,8 +10,9 @@ from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlsplit
 from urllib.request import Request, urlopen
+from zipfile import ZipFile
 
-from server import BridgeError, Mirror, TranslationService, parse_views, server_for
+from server import BridgeError, Mirror, TranslationService, find_game, java_command, parse_views, server_for, validate_game
 
 PREFIX = "main-11111111-1111-1111-1111-111111111111:"
 GROUP = PREFIX + "1"
@@ -22,7 +25,59 @@ def scene(node=NODE, source="Open the door."):
     ]}]}
 
 
+class LauncherTests(unittest.TestCase):
+    def test_old_exe_and_renamed_jar_are_identified_by_the_game_entry_point(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "res").mkdir()
+            exe = root / "LT.exe"
+            exe.write_bytes(b"MZ" + bytes(62))
+            jar = root / "Lilith-updated.jar"
+            for file, kind in ((exe, "exe64"), (jar, "jar")):
+                with ZipFile(file, "a") as archive:
+                    archive.writestr("com/lilithsthrone/main/Main.class", b"test class")
+                self.assertEqual(validate_game(file), kind)
+            self.assertEqual(find_game(root, root, root), exe)
+            (root / "game-path.txt").write_text(str(exe))
+            self.assertEqual(find_game(None, root, root), exe)
+            with patch("server.powershell", return_value=str(jar)):
+                self.assertEqual(find_game(None, root, root, select_game=True), jar)
+            other = root / "other.jar"
+            with ZipFile(other, "w") as archive:
+                archive.writestr("NotLilith.class", b"test class")
+            with self.assertRaisesRegex(ValueError, "Java entry point"):
+                validate_game(other)
+
+    def test_jar_tries_a_separate_javafx_sdk_only_when_required(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            java = root / "java.exe"
+            java.touch()
+            javaw = root / "javaw.exe"
+            javaw.touch()
+            javafx = root / "javafx" / "lib"
+            javafx.mkdir(parents=True)
+            game = root / "Lilith.jar"
+            no_fx = subprocess.CompletedProcess([], 1, b"", b"JavaFX is not present")
+            compatible = subprocess.CompletedProcess([], 0, b"LILITH_BRIDGE_COMPATIBLE\n", b"")
+            with patch.dict(os.environ, {"JAVAFX_HOME": str(javafx.parent)}), \
+                    patch("server.subprocess.CREATE_NO_WINDOW", 0, create=True), \
+                    patch("server.subprocess.run", side_effect=[no_fx, compatible]) as run:
+                command = java_command(game, "jar", java)
+            self.assertEqual(command[0], str(javaw.resolve()))
+            self.assertIn("-Dbuild.type=jar", command)
+            self.assertIn(str(javafx.resolve()), command)
+            self.assertNotIn("--module-path", run.call_args_list[0].args[0])
+            self.assertEqual(run.call_args.args[0][-1], "--check-compatibility")
+
+
 class MirrorTests(unittest.TestCase):
+    def test_game_version_comes_from_the_current_bridge_session(self):
+        mirror = Mirror()
+        mirror.exchange(scene() | {"game_version": "0.5.0-test"})
+        self.assertEqual(mirror.read()["game_version"], "0.5.0-test")
+        mirror.exchange(scene() | {"game_version": "invalid value"})
+        self.assertEqual(mirror.read()["game_version"], "")
     def test_only_current_node_ids_receive_translations(self):
         mirror = Mirror()
         self.assertEqual(mirror.exchange(scene())[0], {})

@@ -19,8 +19,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 ROOT = Path(__file__).resolve().parent
 SOURCE = ROOT / "src"
 BASE = ROOT / "vendor" / "coc2"
-VERSION = "0.3.4"
-GAME_SHA256 = "08e5cdf0faffdfce57a24ebc67042ec84c217dc2e8d0ee09fafb32a368934ca0"
+VERSION = "0.3.5"
 PYTHON_SHA256 = "009d6bf7e3b2ddca3d784fa09f90fe54336d5b60f0e0f305c37f400bf83cfd3b"
 PYTHON_URL = "https://www.python.org/ftp/python/3.11.9/python-3.11.9-embed-amd64.zip"
 ARCHIVE = f"Liliths-Throne-Translator-Windows-{VERSION}.zip"
@@ -92,11 +91,14 @@ def generate_web(web):
         (web / "translator.js").write_text("\n;\n".join(chunks).replace("__VERSION__", VERSION), encoding="utf-8")
 
 
-def package_java(game, output, javac, jar):
-    if digest(game) != GAME_SHA256:
-        raise ValueError("Unsupported LT.exe SHA-256")
-    lib = game.parent / "jre1.8.0_172" / "lib"
-    classpath = os.pathsep.join(map(str, (game, lib / "ext" / "jfxrt.jar", lib / "plugin.jar")))
+def package_java(game, output, javac, jar, javafx_lib=None):
+    if javafx_lib is None:
+        libraries = sorted(game.parent.glob("*/lib/ext/jfxrt.jar"))
+        if not libraries:
+            raise ValueError("Pass --javafx-lib to compile with a separate JavaFX SDK.")
+        javafx_lib = libraries[0].parent.parent
+    jars = sorted(javafx_lib.glob("*.jar")) + sorted((javafx_lib / "ext").glob("*.jar"))
+    classpath = os.pathsep.join(map(str, (game, *jars)))
     with tempfile.TemporaryDirectory() as temporary:
         classes = Path(temporary)
         subprocess.run([javac, "--release", "8", "-classpath", classpath, "-d", str(classes),
@@ -130,7 +132,8 @@ def python_runtime(supplied, destination, build_directory):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--game", required=True, type=Path, help="Path to v0.4.11.9 LT.exe")
+    parser.add_argument("--game", required=True, type=Path, help="Path to a compatible Lilith's Throne EXE or JAR")
+    parser.add_argument("--javafx-lib", type=Path, help="JavaFX SDK or Java 8 runtime lib directory")
     parser.add_argument("--python-zip", type=Path, help="Optional verified copy of the official Python ZIP")
     parser.add_argument("--javac", default="javac")
     parser.add_argument("--jar", default="jar")
@@ -145,7 +148,7 @@ def main():
         resources = stage / "resources"
         resources.mkdir(parents=True)
         generate_web(resources / "web")
-        package_java(args.game.resolve(), resources / "lilith-bridge.jar", args.javac, args.jar)
+        package_java(args.game.resolve(), resources / "lilith-bridge.jar", args.javac, args.jar, args.javafx_lib)
         python_runtime(args.python_zip, resources / "python", Path(temporary))
         for path in (SOURCE / "server.py", BASE / "src" / "local_service.py", BASE / "src" / "openai-compatible.json"):
             shutil.copy2(path, resources / path.name)

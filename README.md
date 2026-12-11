@@ -1,13 +1,21 @@
 # Lilith’s Throne Translator
 
-Real-time translation for the Windows EXE build of Lilith’s Throne v0.4.11.9.
+Real-time translation for Lilith’s Throne on Windows using the original EXE or JAR.
 
 ## Play
 
 Extract the entire translator ZIP into Windows. Close any existing Lilith’s
 Throne window. Open **Launch Liliths Throne Translator.cmd** and select the
-game’s original `LT.exe` if the launcher prompts for it. The first game
-window can take a few minutes to appear under Parallels.
+game’s original EXE or JAR if the launcher prompts for it. Keep the game's
+`res` folder next to that file. The first game window can take a few minutes
+to appear under Parallels.
+
+The launcher tries the Java runtime bundled with the game, then `JAVA_HOME` and
+`PATH`. For a JAR, install a Java runtime with JavaFX or point `JAVAFX_HOME` at
+a separate JavaFX SDK that matches your runtime. The launcher checks that the
+selected runtime and game expose the JavaFX interfaces used by the translation
+bridge. To switch game files, run the launcher with `--select-game` or pass the
+new file as a positional argument.
 
 Open **Translation** in the upper-right corner of the original game window.
 The menu offers language selection, auto-translation, original or translated
@@ -33,8 +41,9 @@ original Windows game. Run:
 python3 build.py --game "/path/to/LT.exe" --javac /path/to/javac --jar /path/to/jar
 ```
 
-The build pins the original EXE checksum, compiles a Java 8 bridge against
-the bundled JavaFX, and packages the pinned Python 3.11.9 embedded runtime.
+The build compiles a Java 8 bridge against the game and JavaFX, and packages
+the pinned Python 3.11.9 embedded runtime. For an extracted JAR without bundled
+JavaFX, pass `--javafx-lib /path/to/javafx/lib`.
 Use `--python-zip` to reuse a verified official archive. The ZIP is in
 `dist/`. It contains neither the game nor a bundled translation corpus.
 

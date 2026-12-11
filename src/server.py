@@ -4,17 +4,18 @@ from __future__ import annotations
 
 import argparse
 import base64
-import hashlib
 import json
 import os
 import re
 import secrets
+import shutil
 import subprocess
 import sys
 import threading
 import time
 import ctypes
 from pathlib import Path
+from zipfile import BadZipFile, ZipFile
 
 from local_service import (
     BridgeError,
@@ -25,8 +26,7 @@ from local_service import (
 
 PORT = 39767
 ORIGIN = f"http://127.0.0.1:{PORT}"
-GAME_HASH = "08e5cdf0faffdfce57a24ebc67042ec84c217dc2e8d0ee09fafb32a368934ca0"
-INSTALL_FOLDER = "Lilith's Throne (exe version)"
+GAME_TYPES = {".exe": "exe64", ".jar": "jar"}
 MAX_BODY = 2 * 1024 * 1024
 PANEL_LEASE = 5.0
 GAME_LEASE = 5.0
@@ -91,6 +91,7 @@ class Mirror:
     def __init__(self):
         self.lock = threading.Lock()
         self.views: list = []
+        self.game_version = ""
         self.ids: set[str] = set()
         self.desired: dict[str, str] = {}
         self.game_seen = 0.0
@@ -111,6 +112,9 @@ class Mirror:
 
     def exchange(self, payload: dict) -> tuple[dict[str, str], dict[str, str]]:
         views, ids = parse_views(payload)
+        version = payload.get("game_version")
+        if not isinstance(version, str) or not re.fullmatch(r"[A-Za-z0-9.+_-]{1,64}", version):
+            version = ""
         language = payload.get("language")
         if language is not None and (not isinstance(language, str) or not LANGUAGE_CODE.fullmatch(language)):
             raise ValueError("Invalid target language")
@@ -134,6 +138,7 @@ class Mirror:
                 self.revision += 1
                 self.desired.clear()
             self.views = views
+            self.game_version = version
             self.ids = ids
             self.game_seen = time.monotonic()
             connected = self.game_seen - self.panel_seen <= PANEL_LEASE
@@ -154,6 +159,7 @@ class Mirror:
             return {
                 "views": self.views if live else [],
                 "ready": live and bool(self.views),
+                "game_version": self.game_version if live else "",
                 "language": self.requested_language,
                 "revision": self.revision,
                 "actions": list(self.actions),
@@ -397,41 +403,101 @@ def powershell(script, *args):
     ).stdout.decode("utf-8", errors="replace").strip()
 
 
-def find_game(explicit, local, data):
+def find_game(explicit, local, data, select_game=False):
     if explicit:
         path = Path(explicit)
-        return path / "LT.exe" if path.is_dir() else path
-    config = data / "game-path.txt"
-    try:
-        selected = Path(config.read_text(encoding="utf-8").strip())
-        if selected.is_file():
-            return selected
-    except OSError:
-        pass
-    known = local / "Games" / "LilithsThrone-0.4.11.9" / INSTALL_FOLDER / "LT.exe"
-    if known.is_file():
-        return known
+        if path.is_dir():
+            old_exe = path / "LT.exe"
+            if old_exe.is_file():
+                return old_exe
+            candidates = sorted(path.glob("*.jar"))
+            if len(candidates) == 1:
+                return candidates[0]
+        return path
+    if not select_game:
+        config = data / "game-path.txt"
+        try:
+            selected = Path(config.read_text(encoding="utf-8").strip())
+            if selected.is_file():
+                return selected
+        except OSError:
+            pass
+        candidates = sorted((local / "Games").glob("LilithsThrone-*/*/LT.exe"))
+        if len(candidates) == 1:
+            return candidates[0]
     selected = powershell("""
         [Console]::OutputEncoding = [Text.Encoding]::UTF8
         Add-Type -AssemblyName System.Windows.Forms
         $dialog = New-Object System.Windows.Forms.OpenFileDialog
-        $dialog.Title = "Select Lilith's Throne v0.4.11.9"
-        $dialog.Filter = "Lilith's Throne (LT.exe)|LT.exe"
+        $dialog.Title = "Select the extracted Lilith's Throne game"
+        $dialog.Filter = "Lilith's Throne (*.exe;*.jar)|*.exe;*.jar"
         if ($dialog.ShowDialog() -eq [Windows.Forms.DialogResult]::OK) { $dialog.FileName }
     """)
     return Path(selected) if selected else None
 
 
 def validate_game(game):
-    if not game.is_file() or game.name.casefold() != "lt.exe":
-        raise ValueError("Choose LT.exe from Lilith's Throne v0.4.11.9.")
-    with game.open("rb") as stream:
-        if hashlib.file_digest(stream, "sha256").hexdigest() != GAME_HASH:
-            raise ValueError("This mod supports the original v0.4.11.9 Windows EXE build.")
-    java = game.parent / "jre1.8.0_172" / "bin" / "javaw.exe"
-    if not java.is_file() or not (game.parent / "res").is_dir():
-        raise ValueError("Extract the complete game archive, including Java and res, before launching.")
-    return java
+    game_type = GAME_TYPES.get(game.suffix.lower())
+    if not game_type or not game.is_file():
+        raise ValueError("Choose the original Lilith's Throne EXE or JAR.")
+    try:
+        with ZipFile(game) as classes:
+            classes.getinfo("com/lilithsthrone/main/Main.class")
+    except (BadZipFile, KeyError) as error:
+        raise ValueError("The selected file does not contain Lilith's Throne's Java entry point.") from error
+    if not (game.parent / "res").is_dir():
+        raise ValueError("Extract the complete game archive, including its res folder.")
+    return game_type
+
+
+def bundled_java_homes(game):
+    for home in sorted(game.parent.iterdir()):
+        if home.is_dir() and home.name.lower().startswith(("jre", "jdk", "runtime")):
+            yield home
+
+
+def java_command(game, game_type, executable=None):
+    if executable:
+        candidates = [Path(executable).resolve()]
+    else:
+        homes = list(bundled_java_homes(game))
+        if java_home := os.environ.get("JAVA_HOME"):
+            homes.append(Path(java_home))
+        candidates = [home / "bin" / "java.exe" for home in homes]
+        if system_java := shutil.which("java.exe"):
+            candidates.append(Path(system_java))
+    classpath = os.pathsep.join((str(HERE / "lilith-bridge.jar"), str(game)))
+    errors = []
+    for java in dict.fromkeys(candidates):
+        if not java.is_file():
+            continue
+        base = [str(java), f"-Dbuild.type={game_type}", "-Dprism.order=sw", "-XX:TieredStopAtLevel=1"]
+        commands = [base]
+        if javafx_home := os.environ.get("JAVAFX_HOME"):
+            module_path = Path(javafx_home).resolve()
+            if (module_path / "lib").is_dir():
+                module_path /= "lib"
+            commands.append(base + ["--module-path", str(module_path), "--add-modules",
+                                    "javafx.controls,javafx.fxml,javafx.web,javafx.swing,javafx.media"])
+        for command in commands:
+            command += ["-cp", classpath, "lilith.Launch"]
+            try:
+                result = subprocess.run(command + ["--check-compatibility"], cwd=game.parent,
+                                        capture_output=True, timeout=15, creationflags=subprocess.CREATE_NO_WINDOW)
+            except (OSError, subprocess.TimeoutExpired) as error:
+                errors.append(str(error))
+                continue
+            if result.returncode == 0 and result.stdout.strip() == b"LILITH_BRIDGE_COMPATIBLE":
+                windowless = java.with_name("javaw.exe")
+                if windowless.is_file():
+                    command[0] = str(windowless)
+                return command
+            message = result.stderr.decode("utf-8", errors="replace").strip().splitlines()
+            if message:
+                errors.append(message[0])
+    details = f"\n{errors[-1]}" if errors else ""
+    raise ValueError("A compatible Java runtime with JavaFX is required. Set JAVA_HOME to its location "
+                     "(and JAVAFX_HOME if JavaFX is separate), or use the game's bundled Java." + details)
 
 
 def start_browser(url, profile):
@@ -466,28 +532,27 @@ def stop_browser(browser, mirror):
         browser.wait(timeout=5)
 
 
-def launch(game, java, server, data):
+def launch(game, command, server, data):
     already_open = powershell(r"""
         $path = $env:LILITH_ARG_0
-        $root = [IO.Path]::GetDirectoryName($path)
-        Get-CimInstance Win32_Process -Filter "Name='LT.exe' OR Name='java.exe' OR Name='javaw.exe'" |
-            Where-Object { $_.ExecutablePath -eq $path -or ($_.ExecutablePath -and
-                $_.ExecutablePath.StartsWith($root + '\', [StringComparison]::OrdinalIgnoreCase) -and
-                $_.CommandLine -match '\bLT\.exe\b') } |
+        $name = [IO.Path]::GetFileName($path)
+        $gameArgument = '(?:^|[;"\s])' + [regex]::Escape($path) + '(?=$|[;"\s])'
+        Get-CimInstance Win32_Process | Where-Object {
+            $_.ExecutablePath -eq $path -or
+            ($_.Name -in @('java.exe','javaw.exe') -and $_.CommandLine -and
+              ($_.CommandLine -match $gameArgument -or
+               $_.CommandLine -match ('(?i)\s-jar\s+"?' + [regex]::Escape($name) + '(?=$|["\s])')))
+        } |
             ForEach-Object { $_.ProcessId }
     """, str(game))
     if already_open:
         raise ValueError("Close the current Lilith's Throne window before launching the translator.")
     env = os.environ.copy()
     env["LILITH_BRIDGE_TOKEN"] = server.game_token
-    classpath = os.pathsep.join((str(HERE / "lilith-bridge.jar"), str(game)))
     browser = start_browser(f"{ORIGIN}/engine#{server.auth_token}", data / "engine-profile")
     try:
-        process = subprocess.Popen(
-            [str(java), "-Dbuild.type=exe64", "-Dprism.order=sw", "-XX:TieredStopAtLevel=1",
-             "-cp", classpath, "lilith.Launch"],
-            cwd=game.parent, env=env,
-        )
+        process = subprocess.Popen(command, cwd=game.parent, env=env,
+                                   creationflags=subprocess.CREATE_NO_WINDOW)
         result = process.wait()
         if result:
             raise ValueError(f"Lilith’s Throne exited with Windows status {result}.")
@@ -498,25 +563,27 @@ def launch(game, java, server, data):
 
 def main():
     parser = argparse.ArgumentParser(description="Lilith's Throne Translator")
-    parser.add_argument("game", nargs="?", help="Path to the original v0.4.11.9 LT.exe")
+    parser.add_argument("game", nargs="?", help="Path to the original Lilith's Throne EXE or JAR")
+    parser.add_argument("--java", type=Path, help="Path to java.exe for a JavaFX-enabled runtime")
+    parser.add_argument("--select-game", action="store_true", help="Select a different game file")
     args = parser.parse_args()
     if sys.platform != "win32":
         raise ValueError("Run this launcher in Windows.")
     local = Path(os.environ["LOCALAPPDATA"])
     data = local / "VN Revival" / "Liliths Throne Translator"
     data.mkdir(parents=True, exist_ok=True)
-    game = find_game(args.game, local, data)
+    game = find_game(args.game, local, data, args.select_game)
     if game is None:
         return 0
     game = game.resolve(strict=True)
-    java = validate_game(game)
+    command = java_command(game, validate_game(game), args.java)
     service = TranslationService(data, credential_id="liliths-throne")
     with server_for(PORT, service, HERE / "web") as server:
         worker = threading.Thread(target=server.serve_forever, daemon=True)
         worker.start()
         try:
             (data / "game-path.txt").write_text(str(game), encoding="utf-8")
-            return launch(game, java, server, data)
+            return launch(game, command, server, data)
         finally:
             server.shutdown()
             worker.join()

@@ -44,6 +44,7 @@ final class Bridge implements AutoCloseable {
     private final AtomicReference<String> requestedLanguage = new AtomicReference<>();
     private final ArrayBlockingQueue<String> actions = new ArrayBlockingQueue<>(32);
     private final NativeMenu menu;
+    private String gameVersion;
     private int actionSequence;
     private String pendingAction;
     private volatile boolean running = true;
@@ -122,7 +123,9 @@ final class Bridge implements AutoCloseable {
         if (controller == null) return;
         TranslationPatch current = patch;
         if (Main.primaryStage != null) menu.update(Main.primaryStage.getScene(), current.language, connected, automatic, showingOriginal, canRetry);
-        StringBuilder payload = new StringBuilder("{\"views\":[");
+        if (gameVersion == null) gameVersion = detectGameVersion();
+        StringBuilder payload = new StringBuilder("{\"game_version\":\"")
+            .append(gameVersion).append("\",\"views\":[");
         appendView(payload, controller.getWebEngine(), "main", true, current);
         appendView(payload, controller.getWebEngineAttributes(), "attributes", true, current);
         appendView(payload, controller.getWebEngineRight(), "right", true, current);
@@ -132,6 +135,18 @@ final class Bridge implements AutoCloseable {
             controller.getTooltip() != null && controller.getTooltip().isShowing(), current);
         if (payload.charAt(payload.length() - 1) == ',') payload.setLength(payload.length() - 1);
         snapshot.set(payload.append("]}").toString());
+    }
+
+    private static String detectGameVersion() {
+        try {
+            Object version = Main.class.getField("VERSION_NUMBER").get(null);
+            if (version instanceof String && ((String) version).matches("[A-Za-z0-9.+_-]{1,64}")) {
+                return (String) version;
+            }
+        } catch (ReflectiveOperationException ignored) {
+            // Some game builds do not expose a version field.
+        }
+        return "";
     }
 
     private void appendView(StringBuilder payload, WebEngine engine, String role, boolean active, TranslationPatch current) {
