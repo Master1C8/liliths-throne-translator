@@ -205,6 +205,9 @@ try {
   assert.ok(checkbox);
   await embedded("/lilith/embedded-event", { target: Number(checkbox[1]), action: "change", checked: true });
   await until("Embedded control updates actual engine settings", () => evaluate("window.__vnRevivalTranslator.settings().autoTranslate"));
+  const discord = markup.match(/<button[^>]*data-lilith-control="(\d+)"[^>]*>Discord<\/button>/);
+  assert.ok(discord, "The embedded drawer must expose Discord");
+  await embedded("/lilith/embedded-event", { target: Number(discord[1]), action: "click" });
   const deleteButton = markup.match(/class="danger cacheDelete"[^>]+data-lilith-control="(\d+)"/);
   assert.ok(deleteButton);
   await embedded("/lilith/embedded-event", { target: Number(deleteButton[1]), action: "click" });

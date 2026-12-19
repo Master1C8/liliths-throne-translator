@@ -2282,6 +2282,14 @@
       void refreshOpenAICompatibleStatus({ fromModelPicker: true });
     }
   });
+  // Embedded game windows can block popups. Keep the link usable without the helper.
+  shadow.querySelector(".contactIcon.discord").addEventListener("click", (event) => {
+    if (!LOCAL_BRIDGE) return;
+    event.preventDefault();
+    event.stopPropagation();
+    void requestLocalHelper("/v1/vnrevival/open-discord", { body: {} })
+      .catch(() => setStatus(interfacePreset().browserOpenFailed));
+  });
   modelHelpLink.addEventListener("click", (event) => {
     event.preventDefault();
     event.stopPropagation();

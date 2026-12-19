@@ -13,6 +13,11 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class OfflineService(TranslationService):
+    opened = []
+
+    def _open_external_url(self, url):
+        self.opened.append(url)
+
     def site_translation_config(self, game_slug, locale):
         raise AssertionError("The synthetic Google test must not call a site service")
 
@@ -36,6 +41,7 @@ with tempfile.TemporaryDirectory() as folder:
             }
             subprocess.run(["node", str(ROOT / "tests" / "browser-smoke.mjs")],
                            env=env, check=True, timeout=55)
+            assert service.opened == ["https://vnrevival.fun/discord"], service.opened
         finally:
             server.shutdown()
             worker.join()

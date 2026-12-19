@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  const selectors = "button, select, input, textarea";
+  const selectors = "button, select, input, textarea, a.contactIcon.discord";
   let notice = null;
   let activeEvent = null;
 
@@ -40,7 +40,15 @@
     });
     // The JavaFX drawer handles its own visibility and only contains settings.
     shell.querySelector(".panel")?.classList.remove("collapsed");
-    shell.querySelectorAll(".collapseToggle,.site,.screenshotBatchRow").forEach(node => node.remove());
+    // JavaFX blocks popups. Forward a native drawer button through the normal control proxy.
+    const discord = shell.querySelector("a.contactIcon.discord");
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "secondary";
+    button.textContent = "Discord";
+    button.dataset.lilithControl = discord.dataset.lilithControl;
+    shell.querySelector(".site").replaceWith(button);
+    shell.querySelectorAll(".collapseToggle,.screenshotBatchRow").forEach(node => node.remove());
     return shell.innerHTML;
   }
 
@@ -51,7 +59,7 @@
     try {
       if (event.action === "focus" && target.matches(".openAICompatibleModel")) {
         target.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
-      } else if (event.action === "click" && target instanceof HTMLButtonElement) {
+      } else if (event.action === "click" && target.matches("button, a.contactIcon.discord")) {
         target.click();
       } else if (event.action === "change" && !(target instanceof HTMLButtonElement)) {
         if (target.type === "checkbox") target.checked = event.checked;

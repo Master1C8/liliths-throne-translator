@@ -19,7 +19,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 ROOT = Path(__file__).resolve().parent
 SOURCE = ROOT / "src"
 BASE = ROOT / "vendor" / "coc2"
-VERSION = "0.3.5"
+VERSION = "0.3.6"
 PYTHON_SHA256 = "009d6bf7e3b2ddca3d784fa09f90fe54336d5b60f0e0f305c37f400bf83cfd3b"
 PYTHON_URL = "https://www.python.org/ftp/python/3.11.9/python-3.11.9-embed-amd64.zip"
 ARCHIVE = f"Liliths-Throne-Translator-Windows-{VERSION}.zip"
@@ -88,7 +88,24 @@ def generate_web(web):
                 SOURCE / "web" / "adapter.js", runtime / "translator-runtime.js",
             )),
         ]
+        subprocess.run([sys.executable, ROOT / "check_discord.py", runtime / "panel-view.js",
+                        runtime / "translator-runtime.js", runtime / "local_service.py",
+                        web / "panel-proxy.js", web / "embedded.js"], check=True)
         (web / "translator.js").write_text("\n;\n".join(chunks).replace("__VERSION__", VERSION), encoding="utf-8")
+
+
+def reuse_bridge(archive, output):
+    """Reuse the unmodified Java component only while all its build inputs match."""
+    revision = "af49af6f2ac7ed197b9a0cd978807de3832a256f"
+    if digest(archive) != "03192f97894ed000e9b82ad860c9e118521f563a9ab29074fb4b698e5549c94e":
+        raise ValueError("Expected the verified 0.3.5 Windows release")
+    inputs = ["src/java", "src/game-dom.js", "vendor/coc2/src/languages.json"]
+    if git("diff", "--name-only", revision, "--", *inputs) or git("ls-files", "--others", "--", *inputs):
+        raise ValueError("Bridge inputs changed. Recompile with --game.")
+    with ZipFile(archive) as package:
+        output.write_bytes(package.read("Liliths Throne Translator/resources/lilith-bridge.jar"))
+    if digest(output) != "e175218e21d9510cb6c6944b70d6e1172064c901e381050cc4bb47ea0b60a64a":
+        raise ValueError("Unexpected Java bridge")
 
 
 def package_java(game, output, javac, jar, javafx_lib=None):
@@ -132,7 +149,9 @@ def python_runtime(supplied, destination, build_directory):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--game", required=True, type=Path, help="Path to a compatible Lilith's Throne EXE or JAR")
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--reuse-bridge-from", type=Path, help="Verified 0.3.5 ZIP for web-only changes")
+    source.add_argument("--game", type=Path, help="Path to a compatible Lilith's Throne EXE or JAR")
     parser.add_argument("--javafx-lib", type=Path, help="JavaFX SDK or Java 8 runtime lib directory")
     parser.add_argument("--python-zip", type=Path, help="Optional verified copy of the official Python ZIP")
     parser.add_argument("--javac", default="javac")
@@ -148,7 +167,10 @@ def main():
         resources = stage / "resources"
         resources.mkdir(parents=True)
         generate_web(resources / "web")
-        package_java(args.game.resolve(), resources / "lilith-bridge.jar", args.javac, args.jar, args.javafx_lib)
+        if args.reuse_bridge_from:
+            reuse_bridge(args.reuse_bridge_from, resources / "lilith-bridge.jar")
+        else:
+            package_java(args.game.resolve(), resources / "lilith-bridge.jar", args.javac, args.jar, args.javafx_lib)
         python_runtime(args.python_zip, resources / "python", Path(temporary))
         for path in (SOURCE / "server.py", BASE / "src" / "local_service.py", BASE / "src" / "openai-compatible.json"):
             shutil.copy2(path, resources / path.name)
